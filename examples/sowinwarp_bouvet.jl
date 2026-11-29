@@ -16,6 +16,7 @@ using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
 using Oceananigans
 using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶠ, Vᶜᶜᶜ, Δzᶜᶜᶜ
 using Oceananigans.Units
+using Oceananigans.Units: day    # Dates exports a `day` function too; without this, `1day` is ambiguous
 import SeawaterPolynomials.TEOS10
 
 include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
