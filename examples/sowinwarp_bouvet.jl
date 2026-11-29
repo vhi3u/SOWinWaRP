@@ -3,19 +3,38 @@
 
 using Dates
 using CUDA
+using CopernicusClimateDataStore    # Registers the ERA5 backend, including cache hits.
 using CopernicusMarine
 using NCDatasets
 using NumericalEarth
-using NumericalEarth.DataWrangling: metadata_path
+using NumericalEarth.DataWrangling: dataset_variable_name, metadata_path
+using NumericalEarth.DataWrangling.GLORYS: GLORYSMetadatum
 using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
 using Oceananigans
 using Oceananigans.Units
+
+include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
 
 run_name = get(ENV, "RUN_NAME", "sowinwarp_bouvet")
 data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 era5_dir = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5"))
 glorys_dir = get(ENV, "GLORYS_DIR", joinpath(data_dir, "glorys"))
+const GLORYS_SOURCE = get(ENV, "GLORYS_SOURCE", joinpath(data_dir, "ncar-glorys"))
 arch = get(ENV, "ARCH", "GPU") == "CPU" ? CPU() : GPU()
+
+# Populate missing cache files for this domain from the local GLORYS12V1 daily files.
+function NumericalEarth.DataWrangling.Downloads.download(meta::Metadatum{GLORYSDaily}; kwargs...)
+    path = metadata_path(meta)
+    isfile(path) && return path
+    source = ncar_glorys_file(GLORYS_SOURCE, meta.dates; required = false)
+    if isnothing(source)
+        return invoke(NumericalEarth.DataWrangling.Downloads.download, Tuple{GLORYSMetadatum}, meta; kwargs...)
+    end
+    mkpath(meta.dir)
+    return NCDataset(source) do src
+        cut_ncar_glorys(src, dataset_variable_name(meta), meta.region, path)
+    end
+end
 
 start_date = DateTime(get(ENV, "START_DATE", "2014-06-01"))
 end_date = DateTime(get(ENV, "END_DATE", "2014-06-04"))

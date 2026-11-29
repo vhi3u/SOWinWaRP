@@ -13,15 +13,16 @@
 const NCAR_MARGIN = 2 / 12            # two native (1/12 deg) cells
 const GLORYS_ICE_RECORD_DAYS = 5      # the baseline samples GLORYS ice every 5 days (B-SOSE's cadence)
 
-"The NCAR daily file for `date`; the latest release if there are several."
-function ncar_glorys_file(source, date)
+"The latest NCAR daily file for `date`, or `nothing` if it is missing and `required` is false."
+function ncar_glorys_file(source, date; required = true)
     prefix = "mercatorglorys12v1_gl12_mean_" * Dates.format(date, "yyyymmdd") * "_R"
     for folder in (joinpath(source, string(year(date))), source)
         isdir(folder) || continue
         found = sort(filter(f -> startswith(f, prefix) && endswith(f, ".nc"), readdir(folder)))
         isempty(found) || return joinpath(folder, last(found))
     end
-    error("no NCAR GLORYS file for $(Date(date)) in $source (looked for $(year(date))/$(prefix)*.nc)")
+    required && error("no NCAR GLORYS file for $(Date(date)) in $source (looked for $(year(date))/$(prefix)*.nc)")
+    return nothing
 end
 
 """
