@@ -1,0 +1,91 @@
+# SOWinWaRP version of NumericalEarth's bouvet_nested_ocean_simulation.jl.
+# Run from the project root: julia --project=. examples/sowinwarp_bouvet.jl
+
+using Dates
+using CUDA
+using CopernicusMarine
+using NCDatasets
+using NumericalEarth
+using NumericalEarth.DataWrangling: metadata_path
+using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
+using Oceananigans
+using Oceananigans.Units
+
+run_name = get(ENV, "RUN_NAME", "sowinwarp_bouvet")
+data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
+era5_dir = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5"))
+glorys_dir = get(ENV, "GLORYS_DIR", joinpath(data_dir, "glorys"))
+arch = get(ENV, "ARCH", "GPU") == "CPU" ? CPU() : GPU()
+
+start_date = DateTime(get(ENV, "START_DATE", "2014-06-01"))
+end_date = DateTime(get(ENV, "END_DATE", "2014-06-04"))
+dates = (start_date, end_date)
+Δt = 5minutes
+
+# The ERA5 filenames use the original SOWinWaRP bounds with one degree of padding.
+# Keep that box to reuse the yearly files prepared by tools/download_era5_ncar.jl.
+era5_region = BoundingBox(longitude = (89.0, 151.0), latitude = (-71.0, -44.0))
+era5 = (; dataset = ERA5YearlySingleLevel(), dir = era5_dir, region = era5_region,
+          start_date = start_date - Hour(1), end_date = end_date + Hour(1))
+pressure = :mean_sea_level_pressure
+era5_names = (:eastward_velocity, :northward_velocity, :temperature, :dewpoint_temperature,
+              pressure, :total_precipitation, :snowfall,
+              :downwelling_shortwave_radiation, :downwelling_longwave_radiation)
+missing_era5 = [path for name in era5_names for path in unique(metadata_path(Metadata(name; era5...)))
+                if !isfile(path)]
+isempty(missing_era5) || error("Missing local ERA5 files:\n  " * join(missing_era5, "\n  "))
+
+# IBCSOv2 ends at 50°S. Use the production model's B-SOSE i156 layer thicknesses (m),
+# from 4.2 m at the surface to 400 m at depth, on a static z grid.
+longitude, latitude = (90, 150), (-70, -50)
+Nx = 6 * (longitude[2] - longitude[1])
+Ny = 6 * (latitude[2] - latitude[1])
+Δz = [4.2, 5.0, 5.9, 6.9, 8.5, 9.5, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+      13, 17, 20, 20, 20, 20, 20, 20, 22, 30, 38, 45, 50, 50, 53, 72, 100, 100, 100, 100,
+      100, 150, 200, 200, 200, 220, 300, 380, 400, 400, 400, 400, 400, 400, 400, 400]
+z = reverse(-vcat(0.0, cumsum(Δz))) .+ 0.0
+Nz = length(Δz)
+
+underlying_grid = LatitudeLongitudeGrid(arch; size = (Nx, Ny, Nz), halo = (7, 7, 7),
+                                        longitude, latitude, z)
+bottom_height = regrid_bathymetry(underlying_grid; dataset = IBCSOv2(), minimum_depth = 5,
+                                  interpolation_passes = 5, major_basins = 3)
+grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(bottom_height; minimum_fractional_cell_height = 0.2);
+                            active_cells_map = true)
+
+ocean = nested_ocean_simulation(grid, GLORYSDaily(); dates, dir = glorys_dir, Δt)
+child = ocean.model.child
+
+# Padding brackets the run even for accumulations timestamped at the end of the hour.
+# Keep time zero at the ocean start when reading the padded ERA5 series.
+atmosphere = ERA5PrescribedAtmosphere(arch; era5..., start_time = start_date, pressure)
+radiation = ERA5PrescribedRadiation(arch; era5..., start_time = start_date)
+coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
+simulation = Simulation(coupled_model; Δt, stop_time = Dates.value(end_date - start_date) / 1000)
+
+# Use the child ocean velocities and allow immediate decreases when the CFL limit tightens.
+wizard = TimeStepWizard(cfl = 0.6, max_Δt = 1hours, max_change = 1.1, min_change = 0.0,
+                        cell_advection_timescale = _ -> Oceananigans.Advection.cell_advection_timescale(child))
+simulation.callbacks[:wizard] = Callback(wizard, IterationInterval(1))
+
+# Read η at the top face as a horizontal field for both output slices.
+# Pass the storage so the writer can slice the result without intersecting vertical indices.
+@inline surface_height(i, j, grid, η) = η[i, j, grid.Nz + 1]
+η_data = child.free_surface.displacement.data
+η = KernelFunctionOperation{Center, Center, Nothing}(surface_height, child.grid, η_data)
+outputs = (; child.tracers.T, child.tracers.S, child.velocities.u, child.velocities.v, η)
+attributes = Dict("start_date" => string(start_date), "end_date" => string(end_date),
+                  "ocean_parent" => "GLORYS daily", "atmosphere" => "ERA5 hourly",
+                  "bathymetry" => "IBCSOv2 blended to GLORYS at open boundaries")
+for (name, indices) in ((:surface, (:, :, Nz)), (:midlon, (Nx ÷ 2 + 1, :, :)))
+    ocean.output_writers[name] = NetCDFWriter(child, outputs; filename = "$(run_name)_$(name).nc",
+                                              indices, schedule = TimeInterval(6hours),
+                                              global_attributes = attributes, overwrite_files = true)
+end
+
+function progress(sim)
+    @info "Time: $(prettytime(sim)), step $(iteration(sim)), next Δt: $(prettytime(sim.Δt))"
+end
+
+add_callback!(simulation, progress, TimeInterval(6hours))
+run!(simulation)
