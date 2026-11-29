@@ -11,6 +11,7 @@ using NumericalEarth.DataWrangling: dataset_variable_name, metadata_path
 using NumericalEarth.DataWrangling.GLORYS: GLORYSMetadatum
 using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
 using Oceananigans
+using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶠ, Vᶜᶜᶜ, Δzᶜᶜᶜ
 using Oceananigans.Units
 import SeawaterPolynomials.TEOS10
 
@@ -88,17 +89,61 @@ radiation = ERA5PrescribedRadiation(arch; era5..., start_time = start_date)
 coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
 simulation = Simulation(coupled_model; Δt, stop_time = Dates.value(end_date - start_date) / 1000)
 
-# Field reductions exclude immersed cells and halos. Stop on invalid salinity in wet cells.
-function check_salinity(S)
-    lowest_salinity = minimum(s -> isfinite(s) ? s : -Inf, S)
-    lowest_salinity >= 0 || error("Negative or nonfinite salinity in wet cells (minimum = $lowest_salinity)")
+# Use all six face transports and the actual wet volume of the partial cell.
+@inline function advective_rate(i, j, k, grid, u, v, w)
+    @inbounds begin
+        west   = -Axᶠᶜᶜ(i,   j,   k,   grid) * u[i,   j,   k]
+        east   =  Axᶠᶜᶜ(i+1, j,   k,   grid) * u[i+1, j,   k]
+        south  = -Ayᶜᶠᶜ(i,   j,   k,   grid) * v[i,   j,   k]
+        north  =  Ayᶜᶠᶜ(i,   j+1, k,   grid) * v[i,   j+1, k]
+        bottom = -Azᶜᶜᶠ(i,   j,   k,   grid) * w[i,   j,   k]
+        top    =  Azᶜᶜᶠ(i,   j,   k+1, grid) * w[i,   j,   k+1]
+    end
+    faces = (west, east, south, north, bottom, top)
+    outflow = sum(q -> max(q, zero(q)), faces)
+    inflow = -sum(q -> min(q, zero(q)), faces)
+    return max(outflow, inflow) / Vᶜᶜᶜ(i, j, k, grid)
+end
+
+flow_rate = Field(KernelFunctionOperation{Center, Center, Center}(advective_rate, child.grid, child.velocities...); compute = false)
+
+function advection_timescale(flow_rate)
+    compute!(flow_rate)
+    return inv(maximum(flow_rate))
+end
+
+# Keep the last valid state so the first bad cell can be compared to its own history.
+salinity_or_invalid(s) = isfinite(s) ? s : oftype(s, -Inf)
+
+function check_salinity(sim, S, initial, previous, flow_rate)
+    lowest_salinity = minimum(salinity_or_invalid, S)
+    if iteration(sim) == 0
+        initial[] = Array(interior(S))
+        @info "Initial wet-cell salinity" minimum = lowest_salinity maximum = maximum(S)
+    end
+    if lowest_salinity < 0
+        _, cell = findmin(salinity_or_invalid, S)
+        i, j, k = Tuple(cell)
+        λ, φ, z = map(Array, nodes(S))
+        salinity, thickness = CUDA.@allowscalar S[i, j, k], Δzᶜᶜᶜ(i, j, k, S.grid)
+        @error "Invalid wet-cell salinity" cell = Tuple(cell) longitude = λ[i] latitude = φ[j] depth_m = -z[k] thickness_m = thickness salinity initial_salinity = initial[][cell]
+        if iteration(sim) > 0
+            previous_salinity, previous_rate = CUDA.@allowscalar previous[i, j, k], flow_rate[i, j, k]
+            step_seconds = sim.model.clock.last_Δt
+            @error "Before the failing step" previous_salinity step_seconds local_cfl = previous_rate * step_seconds
+        end
+        error("Negative or nonfinite salinity in a wet cell")
+    end
+    copyto!(parent(previous), parent(S))
     return nothing
 end
 
-# Use the child ocean velocities and allow immediate decreases when the CFL limit tightens.
+initial_salinity = Ref{Array{eltype(child.grid), 3}}()
+previous_salinity = CenterField(child.grid)
 wizard = TimeStepWizard(cfl = 0.6, max_Δt = 1hours, max_change = 1.1, min_change = 0.0,
-                        cell_advection_timescale = _ -> Oceananigans.Advection.cell_advection_timescale(child))
-simulation.callbacks[:salinity_check] = Callback(_ -> check_salinity(child.tracers.S), IterationInterval(1))
+                        cell_advection_timescale = _ -> advection_timescale(flow_rate))
+simulation.callbacks[:salinity_check] = Callback(sim -> check_salinity(sim, child.tracers.S, initial_salinity,
+                                                                      previous_salinity, flow_rate), IterationInterval(1))
 simulation.callbacks[:wizard] = Callback(wizard, IterationInterval(1))
 
 # Read η at the top face as a horizontal field for both output slices.
