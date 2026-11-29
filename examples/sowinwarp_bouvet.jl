@@ -12,8 +12,14 @@ using NumericalEarth.DataWrangling.GLORYS: GLORYSMetadatum
 using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
 using Oceananigans
 using Oceananigans.Units
+import SeawaterPolynomials.TEOS10
 
 include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
+
+# Match src/model.jl's TEOS-10 guard for evaluations in immersed cells and halos.
+@eval TEOS10 begin
+    @inline s(Sᴬ::FT) where FT = sqrt(max((Sᴬ + FT(ΔS)) / FT(Sₐᵤ), zero(FT)))
+end
 
 run_name = get(ENV, "RUN_NAME", "sowinwarp_bouvet")
 data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
@@ -82,9 +88,17 @@ radiation = ERA5PrescribedRadiation(arch; era5..., start_time = start_date)
 coupled_model = OceanOnlyModel(ocean; atmosphere, radiation)
 simulation = Simulation(coupled_model; Δt, stop_time = Dates.value(end_date - start_date) / 1000)
 
+# Field reductions exclude immersed cells and halos. Stop on invalid salinity in wet cells.
+function check_salinity(S)
+    lowest_salinity = minimum(s -> isfinite(s) ? s : -Inf, S)
+    lowest_salinity >= 0 || error("Negative or nonfinite salinity in wet cells (minimum = $lowest_salinity)")
+    return nothing
+end
+
 # Use the child ocean velocities and allow immediate decreases when the CFL limit tightens.
 wizard = TimeStepWizard(cfl = 0.6, max_Δt = 1hours, max_change = 1.1, min_change = 0.0,
                         cell_advection_timescale = _ -> Oceananigans.Advection.cell_advection_timescale(child))
+simulation.callbacks[:salinity_check] = Callback(_ -> check_salinity(child.tracers.S), IterationInterval(1))
 simulation.callbacks[:wizard] = Callback(wizard, IterationInterval(1))
 
 # Read η at the top face as a horizontal field for both output slices.
@@ -107,4 +121,9 @@ function progress(sim)
 end
 
 add_callback!(simulation, progress, TimeInterval(6hours))
-run!(simulation)
+try
+    run!(simulation)
+catch
+    @error "Bouvet run stopped" time = prettytime(simulation) step = iteration(simulation) proposed_Δt = prettytime(simulation.Δt)
+    rethrow()
+end
