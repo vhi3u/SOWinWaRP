@@ -7,7 +7,7 @@ using CopernicusClimateDataStore    # Registers the ERA5 backend, including cach
 using CopernicusMarine
 using NCDatasets
 using NumericalEarth
-using NumericalEarth.DataWrangling: dataset_variable_name, metadata_path
+using NumericalEarth.DataWrangling: dataset_variable_name, download_with_retries, metadata_path, write_atomically
 using NumericalEarth.DataWrangling.GLORYS: GLORYSMetadatum
 using NumericalEarth.DataWrangling.IBCSO: IBCSOv2
 using Oceananigans
@@ -74,7 +74,20 @@ Nz = length(Δz)
 
 underlying_grid = LatitudeLongitudeGrid(arch; size = (Nx, Ny, Nz), halo = (7, 7, 7),
                                         longitude, latitude, z)
-bottom_height = regrid_bathymetry(underlying_grid; dataset = IBCSOv2(), minimum_depth = 5,
+
+# IBCSOv2() defaults to bedrock. Use the ice-surface grid so below-sea-level bedrock
+# beneath the Antarctic ice sheet cannot be mistaken for ocean in this surface-ocean model.
+ice_surface_filename = "IBCSO_v2_ice-surface_WGS84.nc"
+ibcso = Metadatum(:bottom_height; dataset = IBCSOv2(), filename = ice_surface_filename)
+ibcso_path = metadata_path(ibcso)
+if !isfile(ibcso_path)
+    @info "Downloading IBCSOv2 ice-surface bathymetry" path = ibcso_path
+    write_atomically(ibcso_path) do staging_path
+        url = "https://download.pangaea.de/dataset/937574/files/$ice_surface_filename"
+        download_with_retries(url, staging_path)
+    end
+end
+bottom_height = regrid_bathymetry(underlying_grid, ibcso; minimum_depth = 5,
                                   interpolation_passes = 5, major_basins = 3)
 grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(bottom_height; minimum_fractional_cell_height = 0.2);
                             active_cells_map = true)
@@ -154,7 +167,7 @@ simulation.callbacks[:wizard] = Callback(wizard, IterationInterval(1))
 outputs = (; child.tracers.T, child.tracers.S, child.velocities.u, child.velocities.v, η)
 attributes = Dict("start_date" => string(start_date), "end_date" => string(end_date),
                   "ocean_parent" => "GLORYS daily", "atmosphere" => "ERA5 hourly",
-                  "bathymetry" => "IBCSOv2 blended to GLORYS at open boundaries")
+                  "bathymetry" => "IBCSOv2 ice-surface grid blended to GLORYS at open boundaries")
 for (name, indices) in ((:surface, (:, :, Nz)), (:midlon, (Nx ÷ 2 + 1, :, :)))
     ocean.output_writers[name] = NetCDFWriter(child, outputs; filename = "$(run_name)_$(name).nc",
                                               indices, schedule = TimeInterval(6hours),
