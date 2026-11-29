@@ -1,8 +1,8 @@
 # SOWinWaRP version of NumericalEarth's bouvet_nested_ocean_simulation.jl.
 # Run from the project root: julia --project=. examples/sowinwarp_bouvet.jl
-# A year: RUN_NAME=sowinwarp_bouvet_1y START_DATE=2014-01-02 END_DATE=2015-01-02 (ERA5 is read an hour either side,
-# and the local yearly ERA5 files start in 2014). Output: daily means of the surface and the midlon section.
-# SALINITY_CHECK_EVERY: iterations between salinity checks (default 12, ~4-12 h at the run's 20-60 min steps).
+# Everything is set here, the run name and dates included; it reads no ENV. Edit this file for another run.
+# The year starts on 2 January: ERA5 is read an hour either side, and the local yearly ERA5 files start in 2014.
+# Output: daily means of the surface and the midlon section.
 
 using Dates
 using CUDA
@@ -25,12 +25,12 @@ include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
     @inline s(Sᴬ::FT) where FT = sqrt(max((Sᴬ + FT(ΔS)) / FT(Sₐᵤ), zero(FT)))
 end
 
-run_name = get(ENV, "RUN_NAME", "sowinwarp_bouvet")
-data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
-era5_dir = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5"))
-glorys_dir = get(ENV, "GLORYS_DIR", joinpath(data_dir, "glorys"))
-const GLORYS_SOURCE = get(ENV, "GLORYS_SOURCE", joinpath(data_dir, "ncar-glorys"))
-arch = get(ENV, "ARCH", "GPU") == "CPU" ? CPU() : GPU()
+run_name = "sowinwarp_bouvet_1y"
+data_dir = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
+era5_dir = joinpath(data_dir, "era5")
+glorys_dir = joinpath(data_dir, "glorys")
+const GLORYS_SOURCE = joinpath(data_dir, "ncar-glorys")
+arch = GPU()
 
 # Populate missing cache files for this domain from the local GLORYS12V1 daily files.
 function NumericalEarth.DataWrangling.Downloads.download(meta::Metadatum{GLORYSDaily}; kwargs...)
@@ -46,11 +46,11 @@ function NumericalEarth.DataWrangling.Downloads.download(meta::Metadatum{GLORYSD
     end
 end
 
-start_date = DateTime(get(ENV, "START_DATE", "2014-06-01"))
-end_date = DateTime(get(ENV, "END_DATE", "2014-06-04"))
+start_date = DateTime(2014, 1, 2)
+end_date = DateTime(2015, 1, 2)
 dates = (start_date, end_date)
 Δt = 5minutes
-salinity_check_every = parse(Int, get(ENV, "SALINITY_CHECK_EVERY", "12"))
+salinity_check_every = 12      # iterations between salinity checks, ~4-12 h at the run's 20-60 min steps
 
 # The ERA5 filenames use the original SOWinWaRP bounds with one degree of padding.
 # Keep that box to reuse the yearly files prepared by tools/download_era5_ncar.jl.
