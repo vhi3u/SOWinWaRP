@@ -165,3 +165,14 @@ function inpaint_glorys!(m)
     mv(part, path; force = true)
     return nothing
 end
+
+# ── examples/sowinwarp_bouvet.jl: ocean-only, so the same files without sea ice ────────────────────
+# Shared by tools/prefetch_glorys_bouvet.jl (cuts and inpaints them) and the run (checks them at startup).
+
+"Every GLORYS daily Metadatum the ocean-only Bouvet run reads: glorys_run_files without the sea-ice records."
+bouvet_glorys_files(dir, run_start, run_end; kw...) =
+    [m for m in glorys_run_files(dir, run_start, run_end; kw...).metadata
+     if m.name ∉ (:sea_ice_concentration, :sea_ice_thickness)]
+
+"The files of `files` that are not cut, or whose inpainted cache is missing."
+bouvet_glorys_not_ready(files) = [m for m in files if !isfile(NumericalEarth.DataWrangling.metadata_path(m)) || needs_inpainting(m)]

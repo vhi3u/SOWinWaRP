@@ -29,21 +29,14 @@ run_name = "sowinwarp_bouvet_1y"
 data_dir = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
 era5_dir = joinpath(data_dir, "era5")
 glorys_dir = joinpath(data_dir, "glorys")
-const GLORYS_SOURCE = joinpath(data_dir, "ncar-glorys")
 arch = GPU()
 
-# Populate missing cache files for this domain from the local GLORYS12V1 daily files.
+# GLORYS is cut and inpainted ahead of the run by tools/prefetch_glorys_bouvet.jl (checked below, before the
+# grid is built); a file the run asks for that is not on disk is an error, never a download or a cut.
 function NumericalEarth.DataWrangling.Downloads.download(meta::Metadatum{GLORYSDaily}; kwargs...)
     path = metadata_path(meta)
-    isfile(path) && return path
-    source = ncar_glorys_file(GLORYS_SOURCE, meta.dates; required = false)
-    if isnothing(source)
-        return invoke(NumericalEarth.DataWrangling.Downloads.download, Tuple{GLORYSMetadatum}, meta; kwargs...)
-    end
-    mkpath(meta.dir)
-    return NCDataset(source) do src
-        cut_ncar_glorys(src, dataset_variable_name(meta), meta.region, path)
-    end
+    isfile(path) || error("$path is not prefetched: run tools/prefetch_glorys_bouvet.jl")
+    return path
 end
 
 start_date = DateTime(2014, 1, 2)
@@ -51,6 +44,19 @@ end_date = DateTime(2015, 1, 2)
 dates = (start_date, end_date)
 Δt = 5minutes
 salinity_check_every = 12      # iterations between salinity checks, ~4-12 h at the run's 20-60 min steps
+
+# MUST MATCH tools/prefetch_glorys_bouvet.jl
+longitude, latitude = (90, 150), (-70, -50)
+Nx = 6 * (longitude[2] - longitude[1])
+Ny = 6 * (latitude[2] - latitude[1])
+
+glorys_files = bouvet_glorys_files(glorys_dir, start_date, end_date; λ₁ = Float64(longitude[1]), λ₂ = Float64(longitude[2]),
+                                   φ₁ = Float64(latitude[1]), φ₂ = Float64(latitude[2]), Nx, Ny)
+glorys_not_ready = bouvet_glorys_not_ready(glorys_files)
+isempty(glorys_not_ready) ||
+    error("$(length(glorys_not_ready)) of $(length(glorys_files)) GLORYS files are not cut or not inpainted " *
+          "(e.g. $(metadata_path(first(glorys_not_ready)))): run tools/prefetch_glorys_bouvet.jl first")
+@info "GLORYS: all $(length(glorys_files)) files cut and inpainted"
 
 # The ERA5 filenames use the original SOWinWaRP bounds with one degree of padding.
 # Keep that box to reuse the yearly files prepared by tools/download_era5_ncar.jl.
@@ -67,9 +73,6 @@ isempty(missing_era5) || error("Missing local ERA5 files:\n  " * join(missing_er
 
 # IBCSOv2 ends at 50°S. Use the production model's B-SOSE i156 layer thicknesses (m),
 # from 4.2 m at the surface to 400 m at depth, on a static z grid.
-longitude, latitude = (90, 150), (-70, -50)
-Nx = 6 * (longitude[2] - longitude[1])
-Ny = 6 * (latitude[2] - latitude[1])
 Δz = [4.2, 5.0, 5.9, 6.9, 8.5, 9.5, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
       13, 17, 20, 20, 20, 20, 20, 20, 22, 30, 38, 45, 50, 50, 53, 72, 100, 100, 100, 100,
       100, 150, 200, 200, 200, 220, 300, 380, 400, 400, 400, 400, 400, 400, 400, 400]
@@ -95,6 +98,11 @@ bottom_height = regrid_bathymetry(underlying_grid, ibcso; minimum_depth = 5,
                                   interpolation_passes = 5, major_basins = 3)
 grid = ImmersedBoundaryGrid(underlying_grid, PartialCellBottom(bottom_height; minimum_fractional_cell_height = 0.2);
                             active_cells_map = true)
+
+# The prefetch covers the strips of the sides glorys_run_files opens; another open side would be inpainted here
+open_sides = NumericalEarth.NestedModels.open_boundary_sides(grid)
+all(side -> side in GLORYS_OPEN_SIDES, open_sides) ||
+    error("open sides $(open_sides), but the GLORYS prefetch covers only $(GLORYS_OPEN_SIDES)")
 
 ocean = nested_ocean_simulation(grid, GLORYSDaily(); dates, dir = glorys_dir, Δt)
 child = ocean.model.child
