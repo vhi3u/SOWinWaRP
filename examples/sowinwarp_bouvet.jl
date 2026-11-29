@@ -1,5 +1,8 @@
 # SOWinWaRP version of NumericalEarth's bouvet_nested_ocean_simulation.jl.
 # Run from the project root: julia --project=. examples/sowinwarp_bouvet.jl
+# A year: RUN_NAME=sowinwarp_bouvet_1y START_DATE=2014-01-02 END_DATE=2015-01-02 (ERA5 is read an hour either side,
+# and the local yearly ERA5 files start in 2014). Output: daily means of the surface and the midlon section.
+# SALINITY_CHECK_EVERY: iterations between salinity checks (default 12, ~4-12 h at the run's 20-60 min steps).
 
 using Dates
 using CUDA
@@ -47,6 +50,7 @@ start_date = DateTime(get(ENV, "START_DATE", "2014-06-01"))
 end_date = DateTime(get(ENV, "END_DATE", "2014-06-04"))
 dates = (start_date, end_date)
 Δt = 5minutes
+salinity_check_every = parse(Int, get(ENV, "SALINITY_CHECK_EVERY", "12"))
 
 # The ERA5 filenames use the original SOWinWaRP bounds with one degree of padding.
 # Keep that box to reuse the yearly files prepared by tools/download_era5_ncar.jl.
@@ -125,7 +129,7 @@ function advection_timescale(flow_rate)
     return inv(maximum(flow_rate))
 end
 
-# Keep the last valid state so the first bad cell can be compared to its own history.
+# Keep the state at the last check so the first bad cell can be compared to its own history.
 salinity_or_invalid(s) = isfinite(s) ? s : oftype(s, -Inf)
 
 function check_salinity(sim, S, initial, previous, flow_rate)
@@ -143,7 +147,7 @@ function check_salinity(sim, S, initial, previous, flow_rate)
         if iteration(sim) > 0
             previous_salinity, previous_rate = CUDA.@allowscalar previous[i, j, k], flow_rate[i, j, k]
             step_seconds = sim.model.clock.last_Δt
-            @error "Before the failing step" previous_salinity step_seconds local_cfl = previous_rate * step_seconds
+            @error "At the previous check ($salinity_check_every iterations earlier)" previous_salinity step_seconds local_cfl_now = previous_rate * step_seconds
         end
         error("Negative or nonfinite salinity in a wet cell")
     end
@@ -156,7 +160,7 @@ previous_salinity = CenterField(child.grid)
 wizard = TimeStepWizard(cfl = 0.6, max_Δt = 1hours, max_change = 1.1, min_change = 0.0,
                         cell_advection_timescale = _ -> advection_timescale(flow_rate))
 simulation.callbacks[:salinity_check] = Callback(sim -> check_salinity(sim, child.tracers.S, initial_salinity,
-                                                                      previous_salinity, flow_rate), IterationInterval(1))
+                                                                      previous_salinity, flow_rate), IterationInterval(salinity_check_every))
 simulation.callbacks[:wizard] = Callback(wizard, IterationInterval(1))
 
 # Read η at the top face as a horizontal field for both output slices.
@@ -166,11 +170,11 @@ simulation.callbacks[:wizard] = Callback(wizard, IterationInterval(1))
 η = KernelFunctionOperation{Center, Center, Nothing}(surface_height, child.grid, η_data)
 outputs = (; child.tracers.T, child.tracers.S, child.velocities.u, child.velocities.v, η)
 attributes = Dict("start_date" => string(start_date), "end_date" => string(end_date),
-                  "ocean_parent" => "GLORYS daily", "atmosphere" => "ERA5 hourly",
+                  "ocean_parent" => "GLORYS daily", "atmosphere" => "ERA5 hourly", "output" => "daily means",
                   "bathymetry" => "IBCSOv2 ice-surface grid blended to GLORYS at open boundaries")
 for (name, indices) in ((:surface, (:, :, Nz)), (:midlon, (Nx ÷ 2 + 1, :, :)))
     ocean.output_writers[name] = NetCDFWriter(child, outputs; filename = "$(run_name)_$(name).nc",
-                                              indices, schedule = TimeInterval(6hours),
+                                              indices, schedule = AveragedTimeInterval(1day, window = 1day),
                                               global_attributes = attributes, overwrite_files = true)
 end
 
@@ -178,7 +182,7 @@ function progress(sim)
     @info "Time: $(prettytime(sim)), step $(iteration(sim)), next Δt: $(prettytime(sim.Δt))"
 end
 
-add_callback!(simulation, progress, TimeInterval(6hours))
+add_callback!(simulation, progress, TimeInterval(1day))
 try
     run!(simulation)
 catch
