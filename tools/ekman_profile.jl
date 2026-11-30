@@ -76,8 +76,12 @@ pick(d, names) = d[first(k for k in names if haskey(d, k))]
 function main()
     # ── the run: grid, levels, months ───────────────────────────────────────────────────────────
     ice_path, eke_path = joinpath(DIR, "$(RUN)_sea_ice.nc"), joinpath(DIR, "$(RUN)_eke.nc")
-    isfile(ice_path) || error("no $ice_path"); isfile(eke_path) || error("no $eke_path")
-    di = NCDataset(ice_path)
+    isfile(eke_path) || error("no $eke_path")
+    # An ocean-only run writes no _sea_ice.nc: its grid comes from _eke.nc and its columns are classed by B-SOSE's
+    # SIArea alone (B-SOSE's stress is what such a run applies under ice)
+    OCEAN_ONLY = !isfile(ice_path)
+    OCEAN_ONLY && println("no $ice_path: ocean-only run; open/ice classes from B-SOSE SIArea alone")
+    di = NCDataset(OCEAN_ONLY ? eke_path : ice_path)
     λ = g(di["λ_caa"][:]); φ = g(di["φ_aca"][:]); Nx = length(λ)
     start = DateTime(string(di.attrib["start_date"]))
     bottom = g(di["bottom_height"][:, :])
@@ -98,12 +102,16 @@ function main()
     cols = [i for i in 1:Nx if λ[i] - λ[1] >= SIDE_DEG && λ[end] - λ[i] >= SIDE_DEG]
     deep(j) = [bottom[i, j-1] < -REF_BOT - 10 && bottom[i, j] < -REF_BOT - 10 for i in 1:Nx]
 
-    # run ℵ: daily snapshots to calendar-month means at the line (the two rows either side)
+    # run ℵ: daily snapshots to calendar-month means at the line (the two rows either side). Ocean-only: the months
+    # are those of the 30-day windows' centres, and ℵ is never read
     ts = g(di["time"][:])
-    months = unique(ym_of.(datetime.(ts[2:end])))
+    months = OCEAN_ONLY ?
+        unique([ym_of(datetime(t - (haskey(di.attrib, "averaging_window_seconds") ? Float64(di.attrib["averaging_window_seconds"]) : 30 * 86400.0) / 2))
+                for t in ts if t > 0]) :
+        unique(ym_of.(datetime.(ts[2:end])))
     kof = Dict(ym => k for (k, ym) in enumerate(months)); nm = length(months)
     aR = [zeros(Nx) for _ in LINES, _ in 1:nm]; nR = zeros(Int, length(LINES), nm)
-    for n in 2:length(ts)
+    for n in (OCEAN_ONLY ? (2:1) : 2:length(ts))
         k = kof[ym_of(datetime(ts[n]))]
         for (l, j) in enumerate(jm)
             A = g(di["ℵ"][:, j-1:j, n]); A[.!isfinite.(A)] .= 0
@@ -232,8 +240,8 @@ function main()
         wetboth = deep(jm[l]) .& [depth[Ir[i], jb[l]-1] > REF_BOT && depth[Ir[i], jb[l]] > REF_BOT for i in 1:Nx]
         base = falses(Nx); base[cols] .= true; base .&= wetboth
         cls === :all  && return base
-        cls === :open && return base .& (aR[l, k] .< 0.05) .& (aB[l, k] .< 0.05)
-        return base .& (aR[l, k] .> 0.8) .& (aB[l, k] .> 0.8)
+        cls === :open && return base .& (OCEAN_ONLY .| (aR[l, k] .< 0.05)) .& (aB[l, k] .< 0.05)
+        return base .& (OCEAN_ONLY .| (aR[l, k] .> 0.8)) .& (aB[l, k] .> 0.8)
     end
     VE(p) = sum(p[kE] .* Δz[kE])
     function measure(l, k, sel)
