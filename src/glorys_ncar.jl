@@ -174,5 +174,26 @@ bouvet_glorys_files(dir, run_start, run_end; kw...) =
     [m for m in glorys_run_files(dir, run_start, run_end; kw...).metadata
      if m.name ∉ (:sea_ice_concentration, :sea_ice_thickness)]
 
+# ── examples/sowinwarp_bouvet_ice.jl: the same, plus the sea ice NumericalEarth's nested_sea_ice_simulation reads ────
+# parent_sea_ice (NestedModels/sea_ice_open_boundaries.jl at 768ed1d): h, ℵ, u, v as FieldTimeSeries on the child grid,
+# every day of the run (bracketing_dates), over the child's BoundingBox padded by the dataset's default padding: the
+# region glorys_run_files already uses for the domain snapshot.
+const GLORYS_ICE_NAMES = (:sea_ice_thickness, :sea_ice_concentration, :sea_ice_u_velocity, :sea_ice_v_velocity)
+
+"Every GLORYS daily sea-ice Metadatum nested_sea_ice_simulation(ocean, GLORYSDaily(); dates) reads, deduplicated by file."
+function bouvet_glorys_ice_files(dir, run_start, run_end; λ₁, λ₂, φ₁, φ₂, Nx, Ny)
+    DW = NumericalEarth.DataWrangling
+    dataset = DW.GLORYS.GLORYSDaily()
+    grid = LatitudeLongitudeGrid(CPU(); size = (Nx, Ny, 1), longitude = (λ₁, λ₂), latitude = (φ₁, φ₂), z = (-1, 0))
+    region = DW.BoundingBox(grid; padding = DW.default_horizontal_padding(dataset))
+    files = Dict{String, Any}()
+    for name in GLORYS_ICE_NAMES
+        for m in DW.Metadata(name; dataset, dates = DW.bracketing_dates(dataset, name, (run_start, run_end)), region, dir)
+            files[joinpath(m.dir, m.filename)] = m
+        end
+    end
+    return [files[k] for k in sort(collect(keys(files)))]
+end
+
 "The files of `files` that are not cut, or whose inpainted cache is missing."
 bouvet_glorys_not_ready(files) = [m for m in files if !isfile(NumericalEarth.DataWrangling.metadata_path(m)) || needs_inpainting(m)]

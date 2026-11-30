@@ -1,5 +1,6 @@
-# Make everything examples/sowinwarp_bouvet.jl reads from GLORYS ready, so the run loads it and never cuts or
-# inpaints (no "Inpainting ..." lines in its log). tools/prefetch_glorys.jl's counterpart for that run. One CPU job:
+# Make everything examples/sowinwarp_bouvet.jl and examples/sowinwarp_bouvet_ice.jl read from GLORYS ready, so the runs
+# load it and never cut or inpaint (no "Inpainting ..." lines in their logs). tools/prefetch_glorys.jl's counterpart for
+# those runs. One CPU job:
 #
 #   ./create_job.sh prefetch_glorys_bouvet cpu 12 none 32G tools/prefetch_glorys_bouvet.jl
 #   sbatch slurm_prefetch_glorys_bouvet.sh
@@ -7,9 +8,10 @@
 # It ends with "GLORYS READY" or with an error saying what is missing. Rerun it after any failure: whatever is
 # already done is skipped. In order:
 #
-#   1. check: every GLORYS file the run reads (src/glorys_ncar.jl, glorys_run_files: T, S, u, v and η on the west,
-#      east and north strips for every day, and the same five over the domain on the first days; no sea ice, the
-#      run is ocean-only) that is on disk but does not open is deleted, so it is made again below;
+#   1. check: every GLORYS file the runs read (src/glorys_ncar.jl, glorys_run_files: T, S, u, v and η on the west,
+#      east and north strips for every day, and the same five over the domain on the first days; and, for the
+#      sea-ice run, bouvet_glorys_ice_files: siconc, sithick, usi and vsi over the domain for every day) that is on
+#      disk but does not open is deleted, so it is made again below;
 #   2. cut: each missing file, from that day's file in the Globus copy of NSF NCAR's GLORYS12V1 (GDEX d010049),
 #      under the name NumericalEarth gives it;
 #   3. inpaint: each file as the run would, written as NumericalEarth's own cache of it beside the file
@@ -27,7 +29,7 @@ using NumericalEarth.DataWrangling.GLORYS: GLORYSDaily
 
 include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
 
-# MUST MATCH examples/sowinwarp_bouvet.jl: the dates set which days are read, and the domain and resolution
+# MUST MATCH examples/sowinwarp_bouvet.jl and sowinwarp_bouvet_ice.jl: the dates set which days are read, and the domain and resolution
 # set every region, which is part of every file name
 const data_dir  = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
 const source    = joinpath(data_dir, "ncar-glorys")
@@ -48,7 +50,8 @@ end
 
 t₀ = time()
 elapsed() = @sprintf("%.2f h", (time() - t₀) / 3600)
-files = bouvet_glorys_files(dir, RUN_START, RUN_END; λ₁, λ₂, φ₁, φ₂, Nx, Ny)
+files = vcat(bouvet_glorys_files(dir, RUN_START, RUN_END; λ₁, λ₂, φ₁, φ₂, Nx, Ny),
+             bouvet_glorys_ice_files(dir, RUN_START, RUN_END; λ₁, λ₂, φ₁, φ₂, Nx, Ny))
 @info "GLORYS prefetch for sowinwarp_bouvet, $RUN_START to $RUN_END: $(length(files)) files in $dir"
 
 # ── 1. check what is on disk ─────────────────────────────────────────────────────────────────
@@ -114,4 +117,4 @@ end
 # ── ready? ─────────────────────────────────────────────────────────────────────────────────────
 not_ready = bouvet_glorys_not_ready(files)
 isempty(not_ready) || error("NOT READY: $(length(not_ready)) GLORYS files not cut or not inpainted, e.g. $(metadata_path(first(not_ready)))")
-@info "GLORYS READY: all $(length(files)) files cut and inpainted ($(elapsed())). Submit sowinwarp_bouvet."
+@info "GLORYS READY: all $(length(files)) files cut and inpainted ($(elapsed())). Submit sowinwarp_bouvet or sowinwarp_bouvet_ice."
