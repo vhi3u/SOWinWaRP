@@ -7,9 +7,10 @@
 #   _qfb        control: CATKE + Laplacian 10 m²/s horizontal + νz, κz = 1e-3, 1e-5
 #   _qfb_nuz5   νz 1e-5 (B-SOSE viscAz)                         -> Ekman depth, surface speed, MLD
 #   _qfb_bih    biharmonic 1e8 m⁴/s horizontal (B-SOSE viscA4)  -> ACC fronts, zonal bias, EKE
+#   _qfb_npin   north-face (45S) net transport pinned to B-SOSE's (2026-11-30) -> north in, total E, front drift
 #
 # For each run: compare_bsose (surface and 120E section), front_position, zonal_bias, ekman_profile (63S, 60S, by
-# sector), compare_spira_mld; then compare_eke and transport_timeseries on all three together. Each tool's stdout and
+# sector), compare_spira_mld; then compare_eke and transport_timeseries on all of them together. Each tool's stdout and
 # stderr go to plots/qfb_arms/<tool>_<run>.log, its figures to plots/qfb_arms/; a tool that fails is reported and the
 # rest still run. Everything is gathered into plots/qfb_arms/qfb_arms_report.txt, the one file to send back.
 # Settings are here, not in ENV.
@@ -20,7 +21,8 @@ using Dates, Printf
 const BSOSE_DIR = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
 const RUNS = ["bsose_ggl_hj_pr207_bsoseflux_iceload_qfb",
               "bsose_ggl_hj_pr207_bsoseflux_iceload_qfb_nuz5",
-              "bsose_ggl_hj_pr207_bsoseflux_iceload_qfb_bih"]
+              "bsose_ggl_hj_pr207_bsoseflux_iceload_qfb_bih",
+              "bsose_ggl_hj_pr207_bsoseflux_iceload_qfb_npin"]
 const OUTDIR = joinpath("plots", "qfb_arms")
 const REPORT = joinpath(OUTDIR, "qfb_arms_report.txt")
 const TOOLS  = @__DIR__
