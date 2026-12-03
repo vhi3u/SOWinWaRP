@@ -8,7 +8,7 @@
 #   sensible heat: SEAICE_dalton = 1.75e-3 (default, i156 does not set it). seaice_solve4temp.F:
 #                  D1 = SEAICE_dalton · cpAir · rhoAir, F_sens = D1 · UG · (Tsurf - Tair)
 #   latent heat:   the same 1.75e-3: D1I = SEAICE_dalton · lhSublim · rhoAir
-# So CoefficientBasedFluxes(transfer_coefficients = (momentum = 2e-3, temperature = 1.75e-3, water_vapor = 1.75e-3)):
+# So CoefficientBasedFluxes(transfer_coefficients = (2e-3, 1.75e-3, 1.75e-3)), (momentum, temperature, water_vapor):
 # constants, no stability correction, as MITgcm (checked in MITgcm master's pkg/seaice, 2026-12-02).
 # Why: our ice drifts slower than B-SOSE's (60S Jun-Oct ice u 11.7 vs 17.9 cm/s) and B-SOSE's compact ice passes ~1.3x
 # the open-water bulk stress. A stronger air-ice drag tests whether the wind stress on the ice explains it.
@@ -648,8 +648,10 @@ radiation  = ERA5PrescribedRadiation(ARCH; era5...)
 atmosphere_ocean_fluxes = CoefficientBasedFluxes(transfer_coefficients = LargeYeagerTransferCoefficients(),
                                                  solver_stop_criteria = FixedIterations(5))
 # HERE MITgcm's air-ice bulk: constant Cd 2e-3 (i156 SEAICE_drag), Ch = Ce 1.75e-3 (SEAICE_dalton default). See the header.
-atmosphere_sea_ice_fluxes = CoefficientBasedFluxes(transfer_coefficients = (momentum = 2e-3, temperature = 1.75e-3,
-                                                                            water_vapor = 1.75e-3),
+# A plain Tuple in (momentum, temperature, water_vapor) order, NOT a NamedTuple: at NumericalEarth 768ed1d the
+# constructor accepts a NamedTuple but `minimum_wind_speed` has no NamedTuple method, so the air-ice kernel fails to
+# compile on the GPU (InvalidIRError, first submission 2026-12-03). The Tuple path has both methods (floor 0, as MITgcm).
+atmosphere_sea_ice_fluxes = CoefficientBasedFluxes(transfer_coefficients = (2e-3, 1.75e-3, 1.75e-3),
                                                    solver_stop_criteria = FixedIterations(5))
 coupled_model = OceanSeaIceModel(ocean, sea_ice; atmosphere, radiation, atmosphere_ocean_fluxes, atmosphere_sea_ice_fluxes)
 coupled_model.interfaces.atmosphere_sea_ice_interface.formulation.turbulent_fluxes isa CoefficientBasedFluxes ||
