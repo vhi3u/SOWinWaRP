@@ -3,6 +3,7 @@
 # 60S), model against B-SOSE: does the run send less ice north, to melt and freshen the surface?
 #
 #     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ice_meridional_transport.jl 2Y_nested_bsose_ggl_hj_pr207_icein
+#     BSOSE_DIR=... julia --project=. tools/ice_meridional_transport.jl <RUN1> <RUN2> ...   # several runs, one after another
 #
 # WHY. tools/under_ice_heat.jl on _icein: at 60-55S the run's surface is 0.1-0.26 g/kg saltier than
 # B-SOSE's (its deep layer matches), its top-to-100-290 m density step a third of B-SOSE's, and it
@@ -33,6 +34,16 @@
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
+
+# Several run names: run this script once per name, in turn, in a fresh process each (the script is written for one run
+# at top level). The environment (BSOSE_DIR, LINES, ...) carries over.
+if length(ARGS) > 1
+    for r in ARGS
+        println("\n", "#"^140, "\n# ", r, "\n", "#"^140)
+        run(`$(Base.julia_cmd()) --project=$(dirname(Base.active_project())) $(@__FILE__) $r`)
+    end
+    exit()
+end
 
 RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/ice_meridional_transport.jl <RUN>")
