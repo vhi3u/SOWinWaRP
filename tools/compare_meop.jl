@@ -33,11 +33,12 @@
 # then per part: region x season x layer, mean obs and mean (model - obs) for T and S; and per sector (shelf + slope,
 # SECTOR_LAYER) by season.
 # WRITES OUTDIR/meop_map.png (profiles, B-SOSE isobaths) and OUTDIR/meop_profiles[_<RUN>...].png (mean profiles by
-# region and season, part B with runs, else part A); OUTDIR/meop_surface.png: B-SOSE's seasonal mean over YEARS of the
-# SURF_LAYER layer (background) with every profile's own layer mean as a dot in the same colours, T and S by season.
+# region and season, part B with runs, else part A); OUTDIR/meop_surface.png, by season: T and S over SURF_LAYER as
+# B-SOSE's seasonal mean over YEARS (background) with the seal profiles averaged in SURF_BIN boxes (squares, same
+# colours, >= SURF_MIN profiles), and per box the mean of (B-SOSE monthly of each profile's own month - profile).
 # ENV: BSOSE_DIR (required), DIR (run files, .), OUTDIR (plots), LONS (90,150), LATS (-70,-60),
 #      YEARS (2013:2023), ZMAX (1000), ISOBATHS (1000,3000), LAYERS (0,50,200,500,1000), SECTOR_LAYER (0,200),
-#      TOPGAP (20), SEARCH (2), SURF_LAYER (0,50)
+#      TOPGAP (20), SEARCH (2), SURF_LAYER (0,50), SURF_BIN (lon,lat degrees: 1,0.5), SURF_MIN (3)
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
@@ -72,6 +73,8 @@ const SLAYER   = envlist("SECTOR_LAYER", "0,200")
 const TOPGAP   = parse(Float64, get(ENV, "TOPGAP", "20"))
 const SEARCH   = parse(Int, get(ENV, "SEARCH", "2"))
 const SURF     = envlist("SURF_LAYER", "0,50")
+const SURF_BIN = envlist("SURF_BIN", "1,0.5")
+const SURF_MIN = parse(Int, get(ENV, "SURF_MIN", "3"))
 
 f64(A) = Float64.(coalesce.(A, NaN))
 in_box(lon, lat) = LONS[1] <= lon <= LONS[2] && LATS[1] <= lat <= LATS[2]
@@ -445,11 +448,12 @@ function profile_figure(models, sel, P, g, tag)
 end
 
 """
-B-SOSE's seasonal mean over YEARS of the SURF_LAYER layer (dz-weighted over wet levels) as the background, and each
-profile's dz-weighted mean over the same levels as a dot in the same colours; a profile counts if its finite levels
-cover at least half the layer. Rows: seasons; columns: T, S.
+Rows: seasons. Columns T, ΔT, S, ΔS over the SURF_LAYER layer (dz-weighted). T and S: B-SOSE's seasonal mean over YEARS
+(background) and the seal profiles' layer means averaged in SURF_BIN boxes (squares). ΔT, ΔS: per box, the mean over
+its profiles of (B-SOSE monthly mean of the profile's own month and year - profile), matched month by month, so it is
+free of the climatology-against-instant mismatch of the value columns.
 """
-function surface_figure(P, g, mT, mS, mkey)
+function surface_figure(P, g, mT, mS, mkey, BmT, BmS)
     lev = layer_levels(g, SURF...)
     isempty(lev) && (@warn "no B-SOSE level centre in SURF_LAYER $SURF: no surface figure"; return)
     kr = first(lev):last(lev)                        # contiguous: layer_levels keeps a depth interval
@@ -477,39 +481,70 @@ function surface_figure(P, g, mT, mS, mkey)
     BT = ifelse.(cnt .> 0, sumT ./ max.(cnt, 1), NaN); BS = ifelse.(cnt .> 0, sumS ./ max.(cnt, 1), NaN)
     @info "surface figure: B-SOSE $(length(recs)) monthly records, layer $(SURF[1])-$(SURF[2]) m ($(length(lev)) levels)"
 
+    # per profile: its own layer mean, and (B-SOSE monthly of its month and year - obs) over the levels both have;
+    # each needs finite levels covering at least half the layer
     full = sum(g.dr[lev])
-    function obs_layer(O, p)
-        w, o = 0.0, 0.0
+    function prof_layer(O, M, p)
+        w, o, wd, d = 0.0, 0.0, 0.0, 0.0
         for k in lev
             isfinite(O[k, p]) || continue
             w += g.dr[k]; o += g.dr[k] * O[k, p]
+            isfinite(M[k, p]) && (wd += g.dr[k]; d += g.dr[k] * (M[k, p] - O[k, p]))
         end
-        return w >= 0.5full ? o / w : NaN
+        return (w >= 0.5full ? o / w : NaN, wd >= 0.5full ? d / wd : NaN)
     end
-    OT = [obs_layer(P.T, p) for p in eachindex(P.time)]; OS = [obs_layer(P.S, p) for p in eachindex(P.time)]
+    np = length(P.time)
+    LT = [prof_layer(P.T, BmT, p) for p in 1:np]; LS = [prof_layer(P.S, BmS, p) for p in 1:np]
+    OT, DT, OS, DS = first.(LT), last.(LT), first.(LS), last.(LS)
 
-    crange(a, b, lo, hi) = (v = filter(isfinite, [vec(a); b]); isempty(v) ? (0.0, 1.0) : (quantile(v, lo), quantile(v, hi)))
-    crT = crange(BT, OT, 0.01, 0.99); crS = crange(BS, OS, 0.02, 0.99)
-    cols = ((:T, BT, OT, :thermal, crT, "T (°C)"), (:S, BS, OS, :haline, crS, "S"))
+    # boxes of SURF_BIN degrees, per season; a box is drawn if it holds at least SURF_MIN profiles
+    dlon, dlat = SURF_BIN
+    nbi = ceil(Int, (LONS[2] - LONS[1]) / dlon); nbj = ceil(Int, (LATS[2] - LATS[1]) / dlat)
+    bx = [LONS[1] + (i - 0.5) * dlon for i in 1:nbi]; by = [LATS[1] + (j - 0.5) * dlat for j in 1:nbj]
+    function binned(V)
+        sm, n = zeros(nbi, nbj, 4), zeros(Int, nbi, nbj, 4)
+        for p in 1:np
+            isfinite(V[p]) || continue
+            i = clamp(floor(Int, (P.lon[p] - LONS[1]) / dlon) + 1, 1, nbi)
+            j = clamp(floor(Int, (P.lat[p] - LATS[1]) / dlat) + 1, 1, nbj)
+            sm[i, j, P.season[p]] += V[p]; n[i, j, P.season[p]] += 1
+        end
+        return ifelse.(n .>= SURF_MIN, sm ./ max.(n, 1), NaN), n
+    end
+    (bOT, nOT), (bOS, nOS) = binned(OT), binned(OS)
+    (bDT, nDT), (bDS, nDS) = binned(DT), binned(DS)
+
+    crange(a, b, lo, hi) = (v = filter(isfinite, [vec(a); vec(b)]); isempty(v) ? (0.0, 1.0) : (quantile(v, lo), quantile(v, hi)))
+    symr(a) = (v = filter(isfinite, vec(abs.(a))); m = isempty(v) ? 1.0 : quantile(v, 0.98); (-m, m))
+    crT = crange(BT, bOT, 0.01, 0.99); crS = crange(BS, bOS, 0.02, 0.99)
+    cols = ((BT, bOT, nOT, :thermal, crT, "T (°C)", false), (nothing, bDT, nDT, :balance, symr(bDT), "ΔT B-SOSE − seals (°C)", true),
+            (BS, bOS, nOS, :haline, crS, "S", false), (nothing, bDS, nDS, :balance, symr(bDS), "ΔS B-SOSE − seals", true))
     aspect = (LONS[2] - LONS[1]) * cosd(sum(LATS) / 2) / (LATS[2] - LATS[1] + 0.5)
-    fig = Figure(size = (1500, 4 * 300 + 120), fontsize = 12)
-    Label(fig[0, 1:2], "B-SOSE $(first(YEARS))-$(last(YEARS)) seasonal mean (background) and MEOP profiles (dots, same colours), " *
-          "$(Int(SURF[1]))-$(Int(SURF[2])) m mean; contours: coast, $(Int(ISOBATHS[1])) m"; font = :bold)
-    for s in 1:4, (c, (v, B, O, cm, cr, lab)) in enumerate(cols)
-        q = [p for p in eachindex(P.time) if P.season[p] == s && isfinite(O[p])]
-        ax = Axis(fig[s, c]; title = "$lab, $(SEASONS[s]): $(length(q)) profiles", aspect = AxisAspect(aspect),
-                  xlabel = s == 4 ? "°E" : "", ylabel = c == 1 ? "°N" : "")
-        heatmap!(ax, g.xc[ix], g.yc, B[:, :, s]; colormap = cm, colorrange = cr, nan_color = :gray80,
-                 lowclip = cgrad(cm)[1], highclip = cgrad(cm)[end])
+    fig = Figure(size = (2300, 4 * 260 + 140), fontsize = 12)
+    Label(fig[0, 1:4], "$(Int(SURF[1]))-$(Int(SURF[2])) m mean. Value columns: B-SOSE $(first(YEARS))-$(last(YEARS)) seasonal mean " *
+          "(background), seal profiles averaged in $(dlon)° × $(dlat)° boxes (squares, ≥ $SURF_MIN profiles). Δ columns: per box, " *
+          "the mean over its profiles of B-SOSE's monthly mean of each profile's own month and year minus the profile"; font = :bold)
+    for s in 1:4, (c, (B, V, N, cm, cr, lab, isdiff)) in enumerate(cols)
+        ax = Axis(fig[s, c]; title = "$lab, $(SEASONS[s]): $(count(isfinite, V[:, :, s])) boxes, " *
+                  "$(sum(N[:, :, s][isfinite.(V[:, :, s])]; init = 0)) profiles",
+                  aspect = AxisAspect(aspect), xlabel = s == 4 ? "°E" : "", ylabel = c == 1 ? "°N" : "")
+        clip = (lowclip = cgrad(cm)[1], highclip = cgrad(cm)[end])
+        if isdiff
+            heatmap!(ax, g.xc[ix], g.yc, ifelse.(g.hb[ix, :] .> 0, NaN, 1.0); colormap = [:gray80, :gray80], colorrange = (0, 2), nan_color = :white)
+        else
+            heatmap!(ax, g.xc[ix], g.yc, B[:, :, s]; colormap = cm, colorrange = cr, nan_color = :gray80, clip...)
+        end
         contour!(ax, g.xc[ix], g.yc, g.hb[ix, :]; levels = [1.0], color = :black, linewidth = 0.8)
         contour!(ax, g.xc[ix], g.yc, g.hb[ix, :]; levels = [ISOBATHS[1]], color = :gray30, linewidth = 0.6)
-        isempty(q) || scatter!(ax, P.lon[q], P.lat[q]; color = O[q], colormap = cm, colorrange = cr, markersize = 5,
-                               strokecolor = :black, strokewidth = 0.3, lowclip = cgrad(cm)[1], highclip = cgrad(cm)[end])
+        q = findall(isfinite, V[:, :, s])
+        isempty(q) || scatter!(ax, [bx[I[1]] for I in q], [by[I[2]] for I in q]; color = [V[I, s] for I in q],
+                               colormap = cm, colorrange = cr, marker = :rect, markerspace = :data,
+                               markersize = (0.9dlon, 0.9dlat), strokecolor = :black, strokewidth = 0.6, clip...)
         xlims!(ax, LONS...); ylims!(ax, LATS[1] - 0.5, LATS[2])
     end
-    for (c, (_, _, _, cm, cr, lab)) in enumerate(cols)
+    for (c, (_, _, _, cm, cr, lab, _)) in enumerate(cols)
         Colorbar(fig[5, c]; colormap = cm, colorrange = cr, vertical = false, label = lab, flipaxis = false,
-                 width = Relative(0.6), lowclip = cgrad(cm)[1], highclip = cgrad(cm)[end])
+                 width = Relative(0.7), lowclip = cgrad(cm)[1], highclip = cgrad(cm)[end])
     end
     out = joinpath(OUTDIR, "meop_surface.png"); save(out, fig); @info "wrote $out"
 end
@@ -587,7 +622,7 @@ function main()
     report("A. $(first(YEARS))-$(last(YEARS)): B-SOSE MONTHLY MEAN of the profile's month (Bmon)", [("Bmon", BmT, BmS)], 1:np, P, g)
 
     mkpath(OUTDIR)
-    surface_figure(P, g, mT, mS, mkey)
+    surface_figure(P, g, mT, mS, mkey, BmT, BmS)
     sel_b = Int[]
     if isempty(RUNS)
         map_figure(P, g, sel_b)
