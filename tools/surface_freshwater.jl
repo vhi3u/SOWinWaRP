@@ -2,7 +2,7 @@
 # surface_freshwater.jl -- fresh water into the ocean by latitude band and month, run against
 # B-SOSE, split into what the atmosphere delivers and what the ice exchanges.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/surface_freshwater.jl 2Y_nested_bsose_ggl_hj_pr207_icein
+#     julia --project=. tools/surface_freshwater.jl 2Y_nested_bsose_ggl_hj_pr207_icein
 #
 # WHY. under_ice_heat.jl (_icein): at 60-55S the run's surface is 0.1-0.26 g/kg saltier than B-SOSE's.
 # ice_meridional_transport.jl: ice arriving across 60S explains a third of that at most. This asks
@@ -42,7 +42,7 @@ RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/surface_freshwater.jl <RUN>")
 DIR       = get(ENV, "DIR", ".")
 OUTDIR    = get(ENV, "OUTDIR", "plots")
-BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
 EDGES     = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))
 RHO0      = parse(Float64, get(ENV, "RHO0", "1020"))

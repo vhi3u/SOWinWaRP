@@ -47,7 +47,7 @@
 
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
-const DIR   = get(ENV, "BSOSE_DIR", "data")
+const DIR   = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const ITER  = parse(Int, get(ENV, "ITER", "156"))
 const START = DateTime(get(ENV, "START_DATE", "2014-06-01"))
 const STOP  = DateTime(get(ENV, "END_DATE", "2016-06-01"))

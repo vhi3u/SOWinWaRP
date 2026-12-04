@@ -2,8 +2,8 @@
 # compare_meop.jl -- seal CTD profiles (MEOP-CTD 2024-03-08) against B-SOSE and runs: T and S on the shelf, the
 # slope and offshore, 90-150E, 70-60S, by season and layer.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/compare_meop.jl
-#     BSOSE_DIR=... julia --project=. tools/compare_meop.jl <RUN> [<RUN> ...]       # + runs, over their span
+#     julia --project=. tools/compare_meop.jl
+#     julia --project=. tools/compare_meop.jl <RUN> [<RUN> ...]       # + runs, over their span
 #
 # WHY. The coast is where the runs and B-SOSE disagree most (S too salty in the coupled runs, too fresh on B-SOSE's
 # own fluxes), and B-SOSE's shelf is the least constrained part of it (no cavities, Nakayama 2024). Seals sample the
@@ -55,7 +55,7 @@ include(joinpath(@__DIR__, "bsose_windows.jl")) # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "model_grid.jl"))    # file_levels, file_kbot
 
 const RUNS      = copy(ARGS)
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly and 5-day Theta and Salt")
 # Fixed: wherever list_profiles.csv sits under data/meop (the zip unpacks to media/disk2/roquet/MEOP_public/...)
 const MEOP_ROOT = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data/meop"

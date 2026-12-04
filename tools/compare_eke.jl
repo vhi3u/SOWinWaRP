@@ -1,7 +1,7 @@
 # ==============================================================================================
 # compare_eke.jl -- surface eddy kinetic energy of one or more runs against B-SOSE, from sea surface height.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/compare_eke.jl RUN [RUN2 ...]
+#     julia --project=. tools/compare_eke.jl RUN [RUN2 ...]
 #
 # WHY SSH. The runs write daily η; B-SOSE has 5-day SSH. Its velocities are monthly (5-day 3-D velocities are ~18 GB
 # per variable and year and not on disk), and a monthly mean has already averaged most eddies away. So every source is
@@ -41,8 +41,8 @@ include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
 const RUNS      = isempty(ARGS) ? split(get(ENV, "RUN", ""), ',') : ARGS
-(isempty(RUNS) || isempty(first(RUNS))) && error("usage: BSOSE_DIR=... julia --project=. tools/compare_eke.jl RUN [RUN2 ...]")
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+(isempty(RUNS) || isempty(first(RUNS))) && error("usage: julia --project=. tools/compare_eke.jl RUN [RUN2 ...]")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
 const ERA5_DIR  = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
 const DIR       = get(ENV, "DIR", ".")

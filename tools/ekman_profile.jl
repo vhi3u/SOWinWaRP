@@ -1,7 +1,7 @@
 # ==============================================================================================
 # ekman_profile.jl -- is the run's weak surface drift too little wind momentum, or the same momentum mixed deeper?
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ekman_profile.jl RUN
+#     julia --project=. tools/ekman_profile.jl RUN
 #
 # WHY. tools/ice_drift_drivers.jl on _iceobc2_mitconc (Jun-Oct, 60S): the run's top-cell ocean moves north at
 # 0.4 cm/s, B-SOSE's at 2.7; its ice at 0.5 against 5.2 cm/s, under the same ERA5 wind (B-SOSE's open-water oceTAU is
@@ -44,8 +44,8 @@ include(joinpath(@__DIR__, "mld.jl"))            # mld, MLD_DT
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
 const RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
-isempty(RUN) && error("usage: BSOSE_DIR=... julia --project=. tools/ekman_profile.jl RUN")
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+isempty(RUN) && error("usage: julia --project=. tools/ekman_profile.jl RUN")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
 const DIR      = get(ENV, "DIR", ".")
 const OUTDIR   = get(ENV, "OUTDIR", "plots")

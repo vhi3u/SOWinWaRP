@@ -1,7 +1,7 @@
 # ==============================================================================================
 # ice_load_flather.jl -- does B-SOSE's sea-ice load in the parent η explain the runs' boundary transport errors?
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ice_load_flather.jl <RUN> [<RUN> ...]
+#     julia --project=. tools/ice_load_flather.jl <RUN> [<RUN> ...]
 #
 # WHY. tools/transport_timeseries.jl: at the east face the runs send the coastal band EAST (+5 to +20 Sv) where B-SOSE
 # brings +3 to +10 Sv in westward, from the first 30-day window on; at the west face the coastal band goes -10 to -12
@@ -37,7 +37,7 @@ const RUNS = copy(ARGS)
 isempty(RUNS) && error("give one or more run names: julia --project=. tools/ice_load_flather.jl <RUN> [<RUN> ...]")
 const DIR        = get(ENV, "DIR", ".")
 const OUTDIR     = get(ENV, "OUTDIR", "plots")
-const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
 const EDGE       = parse(Float64, get(ENV, "EDGE", "-65"))
 const ICE_TOKEN  = get(ENV, "ICE_TOKEN", "SIheff")

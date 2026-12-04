@@ -108,7 +108,7 @@
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 include(joinpath(@__DIR__, "mld.jl"))      # one implementation of the threshold, shared
 
-const DIR  = get(ENV, "BSOSE_DIR", "data")
+const DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const ITER = parse(Int, get(ENV, "ITER", "156"))
 const YEAR = parse(Int, get(ENV, "YEAR", "2015"))
 const ZMAX = parse(Float64, get(ENV, "ZMAX", "600"))

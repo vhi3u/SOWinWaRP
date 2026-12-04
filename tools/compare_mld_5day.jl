@@ -2,8 +2,8 @@
 # compare_mld_5day.jl -- the run's mixed layer depth against B-SOSE's, by latitude band, under
 # B-SOSE's ice and in open water, from B-SOSE's T and S and its own MLD diagnostic.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/compare_mld_5day.jl 2Y_nested_bsose_ggl_hj_pr207_icein
-#     SOURCE=5day BSOSE_DIR=... julia --project=. tools/compare_mld_5day.jl <RUN>     # the 5-day files, as before 2026-11-22
+#     julia --project=. tools/compare_mld_5day.jl 2Y_nested_bsose_ggl_hj_pr207_icein
+#     SOURCE=5day julia --project=. tools/compare_mld_5day.jl <RUN>     # the 5-day files, as before 2026-11-22
 #
 # SOURCE (bsose_windows.jl): monthly (default) reads B-SOSE's Theta, Salt, SIArea and MLD
 # *_2013to2024_monthly.nc, each 30-day window the overlap-weighted blend of its calendar months; 5day
@@ -46,7 +46,7 @@ const RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/compare_mld_5day.jl <RUN>")
 const DIR         = get(ENV, "DIR", ".")
 const OUTDIR      = get(ENV, "OUTDIR", "plots")
-const BSOSE_DIR   = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR   = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's Theta, Salt, SIArea and MLD files")
 const EDGES       = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))
 const ICE_MIN     = parse(Float64, get(ENV, "ICE_MIN", "0.15"))

@@ -28,7 +28,7 @@
 # SIheff is MITgcm's effective thickness, already volume per area, so it compares with h·ℵ; B-SOSE's
 # h is SIheff / SIarea. 5-day means against daily records: B-SOSE will look smoother.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data CELL=145,-66.5 \
+#     CELL=145,-66.5 \
 #         julia --project=. tools/plot_sea_ice.jl 2Y_nested_seaice_fix5_flux
 # ==============================================================================================
 
@@ -90,7 +90,7 @@ cell_h, cell_ℵ, cell_V = h[ic, jc, :], ℵ[ic, jc, :], V[ic, jc, :]
 # ── B-SOSE alongside (optional) ──────────────────────────────────────────────────────────────
 # The 5-day files are one per year, each stamp at the END of the 5 days it averages. Geometry
 # (XC, YC, rA, Depth) from the monthly surfTflx file, as tools/ice_production.jl reads it.
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 bsose_ice_file(token, y) = joinpath(BSOSE_DIR, "$(token)_bsoseI156_$(y)_5day.nc")
 
 B = let

@@ -29,7 +29,7 @@
 
 using NCDatasets, Dates, Statistics
 
-const FRONTS_DIR  = get(ENV, "FRONTS_DIR", get(ENV, "BSOSE_DIR", "data"))
+const FRONTS_DIR  = get(ENV, "FRONTS_DIR", get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"))
 const FRONT_FILES = (PF   = ("CTOH_PolarFront_weekly_1993_2025.nc", "PF", -0.3),
                      SAF  = ("CTOH_SubantarcticFront_weekly_1993_2025.nc", "SAF", -0.1),
                      NSAF = ("CTOH_NorthernSubantarcticFront_weekly_1993_2025.nc", "SAF_N", 0.0))

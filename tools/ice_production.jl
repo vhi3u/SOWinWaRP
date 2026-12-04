@@ -36,7 +36,7 @@
 
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
-const DIR    = get(ENV, "BSOSE_DIR", "data")
+const DIR    = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const YEARS  = parse.(Int, strip.(split(get(ENV, "YEARS", "2014,2015,2016"), ",")))
 const OUTDIR = get(ENV, "OUTDIR", "plots")
 const S0     = parse(Float64, get(ENV, "S0", "34.0"))   # matches src/model.jl and mixing_energetics

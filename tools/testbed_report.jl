@@ -40,7 +40,7 @@
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
 const TBDIR  = get(ENV, "TESTBED_DIR", "testbed")
-const DIR    = get(ENV, "BSOSE_DIR", "data")
+const DIR    = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const MSTART = DateTime(get(ENV, "MODEL_START", "2014-06-01"))
 const YEAR   = parse(Int, get(ENV, "YEAR", "2015"))
 const OUTDIR = get(ENV, "OUTDIR", joinpath(TBDIR, "figs"))

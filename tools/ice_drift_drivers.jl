@@ -2,7 +2,7 @@
 # ice_drift_drivers.jl -- why does the run's ice drift north across 65S when B-SOSE's does not?
 # Wind, ocean current, or the ice's response to them.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ice_drift_drivers.jl 2Y_nested_bsose_ggl_hj_pr207_icein
+#     julia --project=. tools/ice_drift_drivers.jl 2Y_nested_bsose_ggl_hj_pr207_icein
 #
 # WHY. tools/ice_meridional_transport.jl on _icein (with B-SOSE's own SIvheff): June-October of both
 # winters the run sent 1395 km³ of ice north across 65S, B-SOSE 139, at about the same h·ℵ: the run's
@@ -48,7 +48,7 @@ RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/ice_drift_drivers.jl <RUN>")
 DIR       = get(ENV, "DIR", ".")
 OUTDIR    = get(ENV, "OUTDIR", "plots")
-BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
 ERA5_DIR  = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
 LINES     = sort(parse.(Float64, split(get(ENV, "DRIFT_LINES", "-65,-58"), ',')))

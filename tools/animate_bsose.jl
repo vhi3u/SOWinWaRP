@@ -17,7 +17,7 @@ using Dates
 using Printf
 
 # Configuration
-data_dir = get(ENV, "BSOSE_DIR", "data")
+data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 lon_mid = parse(Float64, get(ENV, "LON_MID", "120.0"))
 lat_bounds = (-70.0, -45.0)
 framerate = parse(Int, get(ENV, "FRAMERATE", "8"))

@@ -2,7 +2,7 @@
 # compare_wind_stress.jl -- Large & Yeager (2004) wind stress from the ERA5 the runs are forced with, against
 # B-SOSE's own open-water stress (oceTAUX/Y), by latitude band and month, over B-SOSE's open water.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/compare_wind_stress.jl
+#     julia --project=. tools/compare_wind_stress.jl
 #
 # WHY. _icein_mitbulk (Large & Yeager over open water) cut the summer open-water mixed layer excess at 55-45S
 # from ~1.5x B-SOSE's to ~1.3x, and model_surface_buoyancy shows its summer buoyancy loss there is SMALLER than
@@ -38,7 +38,7 @@ ENV["SOURCE"] = "5day"                              # B-SOSE's stress is compare
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "era5_stress.jl"))     # neutral_cd, air_density, era5_file, era5_timevar
 
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's 5-day oceTAUX, oceTAUY, SIArea and Theta files")
 const ERA5_DIR = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
 const START    = DateTime(get(ENV, "START", "2014-06-01"))

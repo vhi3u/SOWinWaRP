@@ -79,7 +79,7 @@ include(joinpath(@__DIR__, "sponge.jl"))
 const RUN    = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/model_surface_buoyancy.jl <RUN>")
 const DIR    = get(ENV, "DIR", ".")
-const BDIR   = get(ENV, "BSOSE_DIR", "data")
+const BDIR   = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const OUTDIR = get(ENV, "OUTDIR", "plots")
 const S0     = parse(Float64, get(ENV, "S0", "34.0"))
 const BOX    = Tuple(parse.(Float64, split(get(ENV, "BOX", "130,150,-70,-65"), ",")))

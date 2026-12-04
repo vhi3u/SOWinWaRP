@@ -1,7 +1,7 @@
 # ==============================================================================================
 # barotropic_circulation.jl -- the depth-integrated flow of the runs against B-SOSE's, over the runs' common span.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/barotropic_circulation.jl <RUN> [<RUN> ...]
+#     julia --project=. tools/barotropic_circulation.jl <RUN> [<RUN> ...]
 #
 # WHY. tools/salt_budget.jl found the run carrying ~19 Sv SOUTHWARD across 65S (full depth) where B-SOSE carries
 # 3.3 Sv northward, and the coastal band's net flow at 150E reversed (run -3.6 Sv eastward out in 0-210 m, B-SOSE
@@ -34,7 +34,7 @@ const RUNS = copy(ARGS)
 isempty(RUNS) && error("give one or more run names: julia --project=. tools/barotropic_circulation.jl <RUN> [<RUN> ...]")
 const DIR       = get(ENV, "DIR", ".")
 const OUTDIR    = get(ENV, "OUTDIR", "plots")
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly Uvel and grid.nc")
 const SECTIONS  = parse.(Float64, split(get(ENV, "SECTIONS", "90.1,105,120,135,149.9"), ','))
 const EDGES     = parse.(Float64, split(get(ENV, "BANDS", "-65,-60"), ','))

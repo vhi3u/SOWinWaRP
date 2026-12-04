@@ -1,7 +1,7 @@
 # ==============================================================================================
 # front_position.jl -- where are the ACC fronts in the run, in B-SOSE and in the altimetry, month by month?
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/front_position.jl RUN_NAME
+#     julia --project=. tools/front_position.jl RUN_NAME
 #
 # FRONTS. The CTOH weekly fronts (Sallée et al. 2008 method on Copernicus ADT; in BSOSE_DIR):
 #     PF   Polar Front                  ADT = -0.3 m   CTOH_PolarFront_weekly_1993_2025.nc (PF)
@@ -46,8 +46,8 @@ using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
 
 const RUN        = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
-isempty(RUN) && error("usage: BSOSE_DIR=... julia --project=. tools/front_position.jl RUN_NAME")
-const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "")
+isempty(RUN) && error("usage: julia --project=. tools/front_position.jl RUN_NAME")
+const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with SSH_bsoseI156_2013to2024_monthly.nc and the CTOH fronts")
 const DIR        = get(ENV, "DIR", ".")
 const OUTDIR     = get(ENV, "OUTDIR", "plots")

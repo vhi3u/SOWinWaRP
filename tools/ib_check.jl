@@ -1,7 +1,7 @@
 # ==============================================================================================
 # ib_check.jl -- is the run's η missing an inverse-barometer response that B-SOSE's ETAN carries?
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ib_check.jl RUN_NAME
+#     julia --project=. tools/ib_check.jl RUN_NAME
 #
 # WHY. At NumericalEarth 768ed1d the atmosphere's pressure never reaches a NestedModel child, so the run's η has no
 # inverse-barometer (IB) part. If B-SOSE was forced with atmospheric loading, its ETAN does:
@@ -26,8 +26,8 @@
 using NCDatasets, Dates, Printf, Statistics
 
 const RUN        = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
-isempty(RUN) && error("usage: BSOSE_DIR=... julia --project=. tools/ib_check.jl RUN_NAME")
-const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "")
+isempty(RUN) && error("usage: julia --project=. tools/ib_check.jl RUN_NAME")
+const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
 const ERA5_DIR   = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
 const DIR        = get(ENV, "DIR", ".")

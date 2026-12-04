@@ -2,8 +2,8 @@
 # ice_meridional_transport.jl -- sea ice volume crossing interior latitude lines (default 65S and
 # 60S), model against B-SOSE: does the run send less ice north, to melt and freshen the surface?
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ice_meridional_transport.jl 2Y_nested_bsose_ggl_hj_pr207_icein
-#     BSOSE_DIR=... julia --project=. tools/ice_meridional_transport.jl <RUN1> <RUN2> ...   # several runs, one after another
+#     julia --project=. tools/ice_meridional_transport.jl 2Y_nested_bsose_ggl_hj_pr207_icein
+#     julia --project=. tools/ice_meridional_transport.jl <RUN1> <RUN2> ...   # several runs, one after another
 #
 # WHY. tools/under_ice_heat.jl on _icein: at 60-55S the run's surface is 0.1-0.26 g/kg saltier than
 # B-SOSE's (its deep layer matches), its top-to-100-290 m density step a third of B-SOSE's, and it
@@ -49,7 +49,7 @@ RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/ice_meridional_transport.jl <RUN>")
 DIR        = get(ENV, "DIR", ".")
 OUTDIR     = get(ENV, "OUTDIR", "plots")
-BSOSE_DIR  = get(ENV, "BSOSE_DIR", "")
+BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 LINES      = sort(parse.(Float64, split(get(ENV, "LINES", "-65,-60"), ',')))
 SECTORS    = parse.(Float64, split(get(ENV, "SECTORS", "90,110,130,150"), ','))
 NORTH_EDGE = parse(Float64, get(ENV, "NORTH_EDGE", "-55"))
@@ -117,7 +117,7 @@ M = (; net = [km3(mflux[l, :, :], 1:Nx, mrecs[k], months[k]) for l in 1:nl, k in
 # ── B-SOSE ───────────────────────────────────────────────────────────────────────────────────
 B = nothing
 if isempty(BSOSE_DIR)
-    @warn "BSOSE_DIR not set: model only"
+    @warn "BSOSE_DIR set empty: model only"
 else
     function bfile(token, y)
         want = lowercase("$(token)_bsoseI156_$(y)_5day.nc")

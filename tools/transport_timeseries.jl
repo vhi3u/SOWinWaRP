@@ -1,7 +1,7 @@
 # ==============================================================================================
 # transport_timeseries.jl -- the runs' shelf, slope and boundary transports month by month, against B-SOSE's.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/transport_timeseries.jl <RUN> [<RUN> ...]
+#     julia --project=. tools/transport_timeseries.jl <RUN> [<RUN> ...]
 #
 # WHY. tools/barotropic_circulation.jl: over Mar 2014 - Feb 2016 the runs have no westward shelf/slope current (B-SOSE
 # ~-1 Sv on the shelf all along the coast); theirs is eastward and grows to +9 Sv (shelf) / +13 (slope) by 150E, and they
@@ -32,7 +32,7 @@ const RUNS = copy(ARGS)
 isempty(RUNS) && error("give one or more run names: julia --project=. tools/transport_timeseries.jl <RUN> [<RUN> ...]")
 const DIR       = get(ENV, "DIR", ".")
 const OUTDIR    = get(ENV, "OUTDIR", "plots")
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly Uvel, Vvel and grid.nc")
 const LONS     = parse.(Float64, split(get(ENV, "LONS", "95,120,145"), ','))
 const HALF     = parse(Float64, get(ENV, "HALF", "0.5"))

@@ -45,7 +45,7 @@
 
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
-const DIR    = get(ENV, "BSOSE_DIR", "data")
+const DIR    = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const RUN    = get(ENV, "MODEL_RUN", "")
 const MDIRS  = [get(ENV, "MODEL_DIR", "."), "surface_tests"]
 const MSTART = DateTime(get(ENV, "MODEL_START", "2014-06-01"))

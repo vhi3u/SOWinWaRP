@@ -3,7 +3,7 @@
 # by latitude band and calendar month, against B-SOSE's change in ice volume.
 #
 #     julia --project=. tools/ice_growth_budget.jl 2Y_nested_bsose_ggl_hj_pr207
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ice_growth_budget.jl 2Y_nested_bsose_ggl_hj_pr207
+#     julia --project=. tools/ice_growth_budget.jl 2Y_nested_bsose_ggl_hj_pr207
 #
 # NEEDS <RUN>_sea_ice.nc (daily h, ℵ snapshots) and <RUN>_sea_ice_fluxes.nc (daily means), the
 # second written by examples/sowinwarp_nested_bsose_{ggl,catke}.jl from 2026-11-17 on.
@@ -52,7 +52,7 @@ RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/ice_growth_budget.jl <RUN>")
 DIR       = get(ENV, "DIR", ".")
 OUTDIR    = get(ENV, "OUTDIR", "plots")
-BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 EDGES     = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))
 WINTER    = parse.(Int, split(get(ENV, "WINTER", "5,6,7,8,9"), ','))
 SEASON    = parse.(Int, split(get(ENV, "SEASON", "3,4,5,6,7,8,9,10"), ','))

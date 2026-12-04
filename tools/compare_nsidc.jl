@@ -2,8 +2,8 @@
 # compare_nsidc.jl -- a run's sea-ice concentration against satellite observations (NOAA/NSIDC CDR, G02202 v6,
 # 25 km), month by month, with B-SOSE's alongside: area, extent, where the ice edge is and where the run gets it wrong.
 #
-#     BSOSE_DIR=... julia --project=. tools/compare_nsidc.jl RUN
-#     REF=other_run BSOSE_DIR=... julia --project=. tools/compare_nsidc.jl RUN     # a second run on the series figure
+#     julia --project=. tools/compare_nsidc.jl RUN
+#     REF=other_run julia --project=. tools/compare_nsidc.jl RUN     # a second run on the series figure
 #
 # DATA. NSIDC monthly files and the ancillary grid file, fetched by tools/download_nsidc.jl into NSIDC_DIR (default
 # $BSOSE_DIR/nsidc). B-SOSE's 5-day SIarea (SIArea_bsoseI156_<year>_5day.nc in BSOSE_DIR, geometry from the monthly
@@ -51,7 +51,7 @@ const RUN       = length(ARGS) > 0 ? ARGS[1] : error("usage: julia --project=. t
 const DIR       = get(ENV, "DIR", ".")
 const OUTDIR    = get(ENV, "OUTDIR", "plots")
 const MIN_DAYS  = parse(Int, get(ENV, "MIN_DAYS", "20"))
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const NSIDC_DIR = get(ENV, "NSIDC_DIR", isempty(BSOSE_DIR) ? joinpath("data", "nsidc") : joinpath(BSOSE_DIR, "nsidc"))
 const REF       = get(ENV, "REF", "")
 const REF_DIR   = get(ENV, "REF_DIR", DIR)

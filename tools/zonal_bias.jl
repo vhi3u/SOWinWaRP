@@ -1,7 +1,7 @@
 # ==============================================================================================
 # zonal_bias.jl -- is the 50-45S temperature bias made at the NORTHERN BOUNDARY, or in the interior?
 #
-#     BSOSE_DIR=$D julia --project=. tools/zonal_bias.jl RUN_NAME
+#     julia --project=. tools/zonal_bias.jl RUN_NAME
 #
 # Zonal means of model - B-SOSE temperature and salinity, by latitude and depth, from the run's 30-day 3-D means
 # (<RUN>_eke.nc) against B-SOSE's monthly Theta and Salt over the same windows (tools/bsose_windows.jl: each window
@@ -30,8 +30,8 @@ include(joinpath(@__DIR__, "bsose_windows.jl"))  # bsose_records, bsose_window_m
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
 
 const RUN       = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
-isempty(RUN) && error("usage: BSOSE_DIR=\$D julia --project=. tools/zonal_bias.jl RUN_NAME")
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+isempty(RUN) && error("usage: julia --project=. tools/zonal_bias.jl RUN_NAME")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly Theta and Salt")
 BSOSE_SOURCE == "monthly" || error("zonal_bias.jl reads B-SOSE's monthly files; unset SOURCE")
 const DIR      = get(ENV, "DIR", ".")

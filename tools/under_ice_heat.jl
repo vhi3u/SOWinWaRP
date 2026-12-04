@@ -2,8 +2,8 @@
 # under_ice_heat.jl -- how much heat the water under the ice holds above freezing, run against
 # B-SOSE, by latitude band and 30-day window, and at what depth the difference sits.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/under_ice_heat.jl 2Y_nested_bsose_ggl_hj_pr207_mcphee
-#     SOURCE=5day BSOSE_DIR=... julia --project=. tools/under_ice_heat.jl <RUN>     # the 5-day files, as before 2026-11-22
+#     julia --project=. tools/under_ice_heat.jl 2Y_nested_bsose_ggl_hj_pr207_mcphee
+#     SOURCE=5day julia --project=. tools/under_ice_heat.jl <RUN>     # the 5-day files, as before 2026-11-22
 #
 # WHY. 2Y_nested_bsose_ggl_hj_pr207_mcphee took MITgcm's ocean-to-ice heat transfer (8.75e-4 m/s, ~46x
 # NumericalEarth's default) and its ice volume fell to ~75% of B-SOSE's at the peaks and ~25% at the
@@ -80,7 +80,7 @@ const RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/under_ice_heat.jl <RUN>")
 const DIR          = get(ENV, "DIR", ".")
 const OUTDIR       = get(ENV, "OUTDIR", "plots")
-const BSOSE_DIR    = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR    = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's Theta, Salt and SIArea files")
 const EDGES        = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55"), ','))
 const ICE_MIN      = parse(Float64, get(ENV, "ICE_MIN", "0.15"))

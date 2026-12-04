@@ -72,7 +72,7 @@ include(joinpath(@__DIR__, "model_grid.jl"))
 include(joinpath(@__DIR__, "sponge.jl"))
 include(joinpath(@__DIR__, "fronts.jl"))
 
-const BDIR        = get(ENV, "BSOSE_DIR", "data")
+const BDIR        = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const MODEL_RUN   = get(ENV, "MODEL_RUN", "")
 const MODEL_DIR   = get(ENV, "MODEL_DIR", ".")
 const ZREAD       = parse(Float64, get(ENV, "ZREAD", "700"))

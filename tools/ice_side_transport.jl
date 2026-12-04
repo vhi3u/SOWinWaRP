@@ -2,7 +2,7 @@
 # ice_side_transport.jl -- sea ice volume crossing each open side of the nest, model against
 # B-SOSE: is the domain losing more ice through its boundaries than B-SOSE does?
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/ice_side_transport.jl 2Y_nested_bsose_ggl_hj_pr207
+#     julia --project=. tools/ice_side_transport.jl 2Y_nested_bsose_ggl_hj_pr207
 #
 # WHY. tools/ice_growth_budget.jl found the domain's ice "drift" (volume change minus freezing and
 # melting, which over the whole domain can only be ice crossing the sides) at -350 to -550 km³ per
@@ -40,7 +40,7 @@ RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/ice_side_transport.jl <RUN>")
 DIR       = get(ENV, "DIR", ".")
 OUTDIR    = get(ENV, "OUTDIR", "plots")
-BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 WINTER    = parse.(Int, split(get(ENV, "WINTER", "6,7,8,9,10"), ','))
 const R = 6.371e6
 const KM3 = 1e9

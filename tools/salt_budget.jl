@@ -1,7 +1,7 @@
 # ==============================================================================================
 # salt_budget.jl -- where the salt (and so the fresh water) of the bands south of 60S goes, run against B-SOSE.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/salt_budget.jl <RUN> [<RUN> ...]
+#     julia --project=. tools/salt_budget.jl <RUN> [<RUN> ...]
 #
 # WHY. On B-SOSE's own surface fluxes (_bsoseflux) the 3-D ocean builds a fresh cap south of 60S that B-SOSE does not:
 # the same surface input, so the difference is in how each ocean moves the salt around. This splits each box's salt
@@ -47,7 +47,7 @@ const RUNS = copy(ARGS)
 isempty(RUNS) && error("give one or more run names: julia --project=. tools/salt_budget.jl <RUN> [<RUN> ...]")
 const DIR        = get(ENV, "DIR", ".")
 const OUTDIR     = get(ENV, "OUTDIR", "plots")
-const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly Salt, Uvel, Vvel, surfSflx, oceFWflx")
 const BUDGET_URL = get(ENV, "BUDGET_URL", "https://sose.ucsd.edu/SO6/ITER156/MONTHLY/")
 const EDGES      = parse.(Float64, split(get(ENV, "BANDS", "-65,-60"), ','))

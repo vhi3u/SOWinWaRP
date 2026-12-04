@@ -3,8 +3,8 @@
 # Argo, MEOP, SOCCOM, WOD18 ship and glider CTDs, QC'd, 2 dbar) against B-SOSE, and optionally a run, sampled at
 # each profile's cell and time, by latitude band and season over 90-150E.
 #
-#     BSOSE_DIR=/storage/scratch1/1/vnguyen480/SOWinWaRP/data julia --project=. tools/compare_spira_mld.jl
-#     BSOSE_DIR=... julia --project=. tools/compare_spira_mld.jl bsose_ggl_hj_pr207_icein_mitbulk     # + the run
+#     julia --project=. tools/compare_spira_mld.jl
+#     julia --project=. tools/compare_spira_mld.jl bsose_ggl_hj_pr207_icein_mitbulk     # + the run
 #
 # WHY. Under hourly or 6-hourly ERA5 every closure we have mixes the summer open-water layer 1.4-1.6x deeper than
 # B-SOSE (single column, 52S: 75-92 m against 55-57), while under B-SOSE's own 5-day stress CATKE matches it. B-SOSE
@@ -40,7 +40,7 @@ include(joinpath(@__DIR__, "bsose_windows.jl")) # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "model_grid.jl"))    # file_levels, file_kbot
 
 const RUN       = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
-const BSOSE_DIR = get(ENV, "BSOSE_DIR", "")
+const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly and 5-day Theta and Salt")
 const SPIRA  = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data/spira-hydrographic/qc_profile_ds_2dbar.nc"
 const DIR    = get(ENV, "DIR", ".")
