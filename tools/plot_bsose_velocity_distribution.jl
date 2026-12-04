@@ -6,8 +6,8 @@ output = "plots/bsose_velocity_distribution.png"
 mkpath(dirname(output))
 
 println("Loading BSOSE velocity datasets...")
-ds_u = Dataset("data/bsose_i105_2008to2012_monthly_Uvel.nc")
-ds_v = Dataset("data/bsose_i105_2008to2012_monthly_Vvel.nc")
+ds_u = Dataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/bsose_i105_2008to2012_monthly_Uvel.nc")
+ds_v = Dataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/bsose_i105_2008to2012_monthly_Vvel.nc")
 
 lons_u = Float64.(ds_u["XG"][:])
 lats_u = Float64.(ds_u["YC"][:])

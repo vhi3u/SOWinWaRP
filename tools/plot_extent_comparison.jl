@@ -58,7 +58,7 @@ z_profile_5800 = Array(interior(bh_5800))[mid_lon_idx, :]
 
 # ── 3. BSOSE Iteration 105 ───────────────────────────────────────────────────
 println("Loading BSOSE iteration 105...")
-ds_bsose = Dataset("data/grid105.nc")
+ds_bsose = Dataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/grid105.nc")
 Nx_b, Ny_b = 1080, 294
 bsose_xc = reshape(ds_bsose["XC"][:], Nx_b, Ny_b)[:, 1]
 bsose_yc = reshape(ds_bsose["YC"][:], Nx_b, Ny_b)[1, :]

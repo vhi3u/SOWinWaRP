@@ -9,7 +9,7 @@
 
 using NCDatasets, Dates
 
-const DATA = get(ENV, "DATA", joinpath(@__DIR__, "..", "data"))
+const DATA = get(ENV, "DATA", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const F156 = joinpath(DATA, get(ENV, "F156", "surfSflx_bsoseI156_2013to2024_monthly.nc"))
 const F105 = joinpath(DATA, get(ENV, "F105", "bsose_i105_2008to2012_monthly_Theta.nc"))
 

@@ -10,9 +10,9 @@ depth_subsurface = -500.0
 clean_data(arr) = Array{Float64}(map(x -> (ismissing(x) || x == 0.0) ? NaN : Float64(x), arr))
 
 println("Loading BSOSE fields (UVEL, VVEL, THETA)...")
-ds_U = NCDataset("data/Uvel_bsoseI156_2013to2024_monthly.nc")
-ds_V = NCDataset("data/Vvel_bsoseI156_2013to2024_monthly.nc")
-ds_T = NCDataset("data/Theta_bsoseI156_2013to2024_monthly.nc")
+ds_U = NCDataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/Uvel_bsoseI156_2013to2024_monthly.nc")
+ds_V = NCDataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/Vvel_bsoseI156_2013to2024_monthly.nc")
+ds_T = NCDataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/Theta_bsoseI156_2013to2024_monthly.nc")
 
 full_lon_U = ds_U["XG"][:]
 full_lat_U = ds_U["YC"][:]

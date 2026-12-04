@@ -6,7 +6,7 @@ output = "plots/bsose_temperature_distribution.png"
 mkpath(dirname(output))
 
 println("Loading BSOSE Theta dataset...")
-ds = Dataset("data/bsose_i105_2008to2012_monthly_Theta.nc")
+ds = Dataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/bsose_i105_2008to2012_monthly_Theta.nc")
 lons = Float64.(ds["XC"][:])
 lats = Float64.(ds["YC"][:])
 

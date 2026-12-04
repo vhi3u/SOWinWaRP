@@ -58,7 +58,7 @@ println(@sprintf("Deepest vertical level face: %.2f m", deepest_z_face))
 
 # ── 2. Load BSOSE Iteration 105 Grid Data ─────────────────────────────────────
 println("Loading BSOSE iteration 105 grid...")
-ds_bsose = Dataset("data/grid105.nc")
+ds_bsose = Dataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/grid105.nc")
 Nx_b, Ny_b = 1080, 294
 bsose_xc = reshape(ds_bsose["XC"][:], Nx_b, Ny_b)[:, 1] # 1D longitudes
 bsose_yc = reshape(ds_bsose["YC"][:], Nx_b, Ny_b)[1, :] # 1D latitudes

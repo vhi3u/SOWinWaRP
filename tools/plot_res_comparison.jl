@@ -38,7 +38,7 @@ lats_1_3 = [grid_model.φᵃᶜᵃ[j] for j in 1:Ny]
 etopo_mid_1_3 = Array(interior(bh_model))[mid_lon_idx, :]
 
 # ── 2. BSOSE Subsampled/Averaged to 1/3° Grid ──────────────────────────────────
-ds_bsose = Dataset("data/grid105.nc")
+ds_bsose = Dataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/grid105.nc")
 Nx_b, Ny_b = 1080, 294
 bsose_xc = reshape(ds_bsose["XC"][:], Nx_b, Ny_b)[:, 1] # 1/6° lon
 bsose_yc = reshape(ds_bsose["YC"][:], Nx_b, Ny_b)[1, :] # 1/6° lat

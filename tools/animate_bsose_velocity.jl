@@ -10,7 +10,7 @@ clean_data(arr) = Array{Float64}(map(x -> (ismissing(x) || x == 0.0) ? NaN : x, 
 
 # Load UVEL (Surface and Slice)
 println("Loading UVEL...")
-ds_U = NCDataset("data/Uvel_bsoseI156_2013to2024_monthly.nc")
+ds_U = NCDataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/Uvel_bsoseI156_2013to2024_monthly.nc")
 full_lon_U = ds_U["XG"][:]
 full_lat_U = ds_U["YC"][:]
 full_z_U = ds_U["Z"][:]
@@ -40,7 +40,7 @@ data_U_slice = clean_data(data_U_slice)
 
 # Load VVEL (Surface and Slice)
 println("Loading VVEL...")
-ds_V = NCDataset("data/Vvel_bsoseI156_2013to2024_monthly.nc")
+ds_V = NCDataset("/storage/scratch1/1/vnguyen480/SOWinWaRP/data/Vvel_bsoseI156_2013to2024_monthly.nc")
 full_lon_V = ds_V["XC"][:]
 full_lat_V = ds_V["YG"][:]
 full_z_V = ds_V["Z"][:]
