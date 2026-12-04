@@ -1,4 +1,5 @@
-# SOWinWaRP nested in B-SOSE: the _ibobc_iceload run with B-SOSE i156's 17° ICE-OCEAN TURNING ANGLE. Run name bsose_ggl_hj_pr207_icein_mitbulk_mar_iceobc2_ibobc_iceload_turn17.
+# SOWinWaRP nested in B-SOSE: cpl (the _ibobc_iceload run) with B-SOSE i156's 17° ICE-OCEAN TURNING ANGLE. Run name cpl_turn17
+# (family cpl + one change; src/run_registry.jl).
 #
 # _TURN17 (2026-12-03): MITgcm turns the ice-ocean drag by SEAICE_waterTurnAngle (17° in i156's data.seaice);
 # ClimaSeaIce's SemiImplicitStress has no turning. MITgcm master pkg/seaice/seaice_lsr.F (checked 2026-12-03), with
@@ -149,7 +150,7 @@ const SMOKE    = false      # true: 2 days, 6-hourly output
 # The same run as examples/sowinwarp_nested_bsose_ggl.jl (2Y_nested_bsose_ggl_hj_pr207_icevel) except for the inflow speed of
 # the sea ice at the open sides (boundary_ice_velocity below).
 # They are separate files so that no setting changes between submissions: a job reads its script when it starts.
-const RUN_NAME = SMOKE ? "bsose_icein_mitbulk_mar_iceobc2_ibobc_iceload_turn17_smoke" : "bsose_ggl_hj_pr207_icein_mitbulk_mar_iceobc2_ibobc_iceload_turn17"
+const RUN_NAME = SMOKE ? "cpl_turn17_smoke" : "cpl_turn17"   # short names: src/run_registry.jl
 const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day ice, era5/
 const ARCH     = GPU()
 
@@ -926,7 +927,7 @@ T, S = child.tracers.T, child.tracers.S
 
 output_metadata = Dict("run_name" => RUN_NAME, "start_date" => string(start_date), "end_date" => string(end_date),
                 "dataset" => "BSOSE",
-                "setup" => "examples/sowinwarp_nested_bsose_ggl_icein_mitbulk_mar_iceobc2_ibobc_iceload_turn17.jl",
+                "setup" => "examples/cpl_turn17.jl",
                 "boundaries" => "one-way nest in B-SOSE monthly (NumericalEarth nested_ocean_simulation), parent eta without the inverse barometer and without B-SOSE's sea-ice load (+(910 SIheff + 330 SIhsnow)/1027)",
                 "atmosphere" => "ERA5 (NCAR ds633.0), mean_sea_level_pressure",
                 "air_sea_fluxes" => "Large & Yeager 2004 over open water (CoefficientBasedFluxes, LargeYeagerTransferCoefficients, 5 fixed iterations); NumericalEarth default similarity theory over ice",
