@@ -15,11 +15,13 @@
 # configuration (memory: coastal-ice-pile-is-config-independent), where ice converges against the coast under
 # shear: where face and corner velocities differ most.
 #
-# Guarded to ClimaSeaIce 0.7.2: the methods replace that version's, and must not land on another.
+# Guarded to ClimaSeaIce 0.7.2 and 0.7.4: the methods replace those versions', and must not land on another.
+# 0.7.4 (2026-12-07): src/incremental_remapping.jl is byte-identical to 0.7.2's (0.7.3-0.7.4 changed only the rheology,
+# external stress and momentum equations), and #207 is still open, so the patch carries over unchanged.
 
 const ClimaSeaIcePackage = NumericalEarth.SeaIces.ClimaSeaIce
-pkgversion(ClimaSeaIcePackage) == v"0.7.2" ||
-    error("src/clima_sea_ice_pr207.jl patches ClimaSeaIce 0.7.2; this is $(pkgversion(ClimaSeaIcePackage)). Recheck the PR against it.")
+pkgversion(ClimaSeaIcePackage) in (v"0.7.2", v"0.7.4") ||
+    error("src/clima_sea_ice_pr207.jl patches ClimaSeaIce 0.7.2 and 0.7.4; this is $(pkgversion(ClimaSeaIcePackage)). Recheck the PR against it.")
 
 @eval ClimaSeaIcePackage begin
 
@@ -99,4 +101,4 @@ end
 
 end
 
-@info "sea ice: ClimaSeaIce PR #207's incremental-remapping face transport loaded over 0.7.2"
+@info "sea ice: ClimaSeaIce PR #207's incremental-remapping face transport loaded over $(pkgversion(ClimaSeaIcePackage))"

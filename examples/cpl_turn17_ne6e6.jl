@@ -499,7 +499,7 @@ child = ocean.model.child   # the regional ocean; ocean.model also holds the B-S
 # NumericalEarth #605: CATKE holds the penetrating shortwave (Oceananigans' model constructor, with_penetrative_radiation)
 let pr = child.closure[1].penetrative_radiation
     pr === nothing && error("CATKE got no penetrative radiation: not the upgraded packages (#605), or the wiring changed")
-    @info "CATKE penetrative radiation: $(summary(pr)) (NumericalEarth #605)"
+    @info "CATKE penetrative radiation: $(nameof(typeof(pr))) (NumericalEarth #605)"
 end
 # 7e86edc1: the child carries the atmosphere's pressure potential (filled by the coupler from ERA5 msl)
 isnothing(NumericalEarth.Oceans.forcing_barotropic_potential(ocean.model)) &&
