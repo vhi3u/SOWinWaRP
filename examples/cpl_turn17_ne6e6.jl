@@ -2,7 +2,7 @@
 #
 # _NE6E6 (2026-12-07): examples/cpl_turn17.jl unchanged in its physics settings, run on NumericalEarth 6e6d5389
 # (ss/nested-ocean-model, 2026-12-01, v0.9.5), Oceananigans 0.118.3 and ClimaSeaIce 0.7.4 (tools/pin_upgrade.jl, in the
-# SOWinWaRP-ne-upgrade checkout) instead of NumericalEarth 768ed1d, Oceananigans 0.117.2, ClimaSeaIce 0.7.2. The control
+# one SOWinWaRP-nested checkout) instead of NumericalEarth 768ed1d, Oceananigans 0.117.2, ClimaSeaIce 0.7.2. The control
 # for the upgrade: what moves against cpl_turn17 is the upgrade. What the upgrade brings:
 #   boundaries  Oceananigans #6507: radiating velocity boundaries stepped AFTER the barotropic correction (spurious flow
 #               along open sides where a slope balances geostrophic flow: the ACC at the west face, -6 Sv in the 90E
@@ -183,7 +183,7 @@ const RUN_NAME = SMOKE ? "cpl_turn17_ne6e6_smoke" : "cpl_turn17_ne6e6"   # short
 # The packages this run is for (tools/pin_upgrade.jl). Stop now, not two years from now, if the checkout has others.
 let want = (NumericalEarth = v"0.9.5", Oceananigans = v"0.118.3", ClimaSeaIce = v"0.7.4"),
     have = (NumericalEarth = pkgversion(NumericalEarth), Oceananigans = pkgversion(Oceananigans), ClimaSeaIce = pkgversion(NumericalEarth.SeaIces.ClimaSeaIce))
-    have == want || error("this run needs $want, the checkout loads $have: run tools/pin_upgrade.jl in SOWinWaRP-ne-upgrade")
+    have == want || error("this run needs $want, the checkout loads $have: run tools/pin_upgrade.jl")
     @info "packages: NumericalEarth $(have.NumericalEarth) (6e6d5389), Oceananigans $(have.Oceananigans), ClimaSeaIce $(have.ClimaSeaIce)"
 end
 const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day ice, era5/

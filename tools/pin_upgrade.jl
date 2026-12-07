@@ -12,7 +12,8 @@
 #     julia --project=. tools/pin_upgrade.jl check      # say what the project has, change nothing
 #     julia --project=. tools/pin_upgrade.jl rollback   # back to the Manifest before the last pin
 #
-# Run it in the upgrade checkout (SOWinWaRP-ne-upgrade), never in one whose runs must stay on the old versions.
+# Run it in the one checkout, SOWinWaRP-nested (no side checkouts). It moves every later run and tool there to these
+# versions; check the queue first, since a job loads its packages when it starts.
 # FROM A LOGIN NODE, pin and rollback SUBMIT THEMSELVES as a 1-GPU job (./create_job.sh writes slurm_pin_upgrade.sh;
 # your account stays in that gitignored script); the log is out/pin_upgrade. It never precompiles without a GPU:
 # precompiling on a CPU node breaks CUDA for every later GPU job in the checkout.
