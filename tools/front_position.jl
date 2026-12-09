@@ -207,7 +207,7 @@ function main()
         note = @sprintf("η REBUILT as file × H / Δz: fitted Δz = %.2f m (top cell %.2f m), correlation with B-SOSE's initial ETAN %.4f, residual RMS %.3f m",
                         1 / sfit, dztop, r, sqrt(mean(abs2, sfit .* x .- y)))
     end
-    for (k, H) in sort(collect(runm))
+    for (k, H) in sort(collect(runm); by = first)                     # by the month key (Pair isless touches the matrices)
         H = H .* scale; H[.!isfinite.(H)] .= NaN
         landmask === nothing || (H[landmask] .= NaN)
         if runib                                                       # the run's own inverse barometer (header)
