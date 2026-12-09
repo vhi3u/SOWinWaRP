@@ -40,7 +40,7 @@
 #
 # WRITES (OUTDIR, default plots/): <RUN>_ice_growth_budget.png, one panel per band, km³/month.
 # ENV: DIR (run files, default .), OUTDIR, BSOSE_DIR, BANDS (default -70,-65,-60,-55,-50,-45),
-#      WINTER (months for the W/m² table, default 5,6,7,8,9), SEASON (3,4,5,6,7,8,9,10),
+#      WINTER (months for the pooled W/m² table, default 5,6,7,8,9; a second table splits every month), SEASON (3,4,5,6,7,8,9,10),
 #      SALT_H (m, default 50), DSI (ocean minus ice salinity, g/kg, default 30).
 # ==============================================================================================
 
@@ -105,6 +105,7 @@ terms = (:total, :thermo, :air, :ocean, :frazil, :drift, :air_check)
 budget = Dict(k => fill(NaN, nb, length(months)) for k in terms)
 air_parts = (:sensible_heat, :latent_heat, :upwelling_longwave, :absorbed_longwave, :absorbed_shortwave)
 winter_W  = Dict(k => zeros(nb) for k in (air_parts..., :weight))
+month_W   = [Dict(k => zeros(nb) for k in (air_parts..., :weight)) for _ in 1:12]   # the same, by calendar month
 icesnap(t) = findfirst(s -> abs(s - t) < 60, ts)        # the snapshot at a window's edge
 
 for (m, ym) in enumerate(months)
@@ -120,16 +121,15 @@ for (m, ym) in enumerate(months)
             acc[:frazil][b]    -= bandsum(Qf, b) / (ρᵢ * L) * Δt
             acc[:air_check][b] += bandsum(Qt, b) / (ρᵢ * L) * Δt
         end
-        if ym[2] in WINTER
-            k = something(icesnap(tf[n]), icesnap(tf[n] - Δt), 0)
-            k == 0 && continue
-            w = ℵs[:, :, k] .* A
-            parts = Dict(p => readday(String(p), n) for p in air_parts)
+        k = something(icesnap(tf[n]), icesnap(tf[n] - Δt), 0)
+        k == 0 && continue
+        w = ℵs[:, :, k] .* A
+        parts = Dict(p => readday(String(p), n) for p in air_parts)
+        for W in (ym[2] in WINTER ? (winter_W, month_W[ym[2]]) : (month_W[ym[2]],))
             for b in 1:nb
-                wb = sum(w[bandmask[b]])
-                winter_W[:weight][b] += wb
+                W[:weight][b] += sum(w[bandmask[b]])
                 for p in air_parts
-                    winter_W[p][b] += sum(parts[p][bandmask[b]] .* w[bandmask[b]])
+                    W[p][b] += sum(parts[p][bandmask[b]] .* w[bandmask[b]])
                 end
             end
         end
@@ -252,6 +252,25 @@ for b in 1:nb
     w > 0 || continue
     p = [winter_W[k][b] / w for k in air_parts]
     println(@sprintf("  %-8s | %8.1f %8.1f %6.1f %12.1f %12.1f | %6.1f", band_name(b), p..., sum(p)))
+end
+println()
+
+# The same, by calendar month (both years pooled): where the ice keeps losing heat upward into the spring, and which
+# term holds it there. Bands with ice in fewer than 3 months are left out.
+println("="^104)
+println("THE AIR OVER THE ICE BY CALENDAR MONTH -- W/m² per ice area, ℵ·A-weighted, + = ice loses heat upward (grows)")
+println("  net > 0 in spring: the ice still freezes from the top; SW absorbed is what melts it (< 0 = into the ice)")
+println("="^104)
+for b in 1:nb
+    count(m -> month_W[m][:weight][b] > 0, 1:12) >= 3 || continue
+    println("  ", band_name(b))
+    println("  month | sensible   latent  LW up  LW absorbed  SW absorbed |    net")
+    for m in 1:12
+        w = month_W[m][:weight][b]
+        w > 0 || continue
+        p = [month_W[m][k][b] / w for k in air_parts]
+        println(@sprintf("  %5s | %8.1f %8.1f %6.1f %12.1f %12.1f | %6.1f", monthabbr(m), p..., sum(p)))
+    end
 end
 println()
 

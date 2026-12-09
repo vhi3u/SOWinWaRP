@@ -37,6 +37,7 @@ const RUN_REGISTRY = [
     (short = "cpl_mitaidrag", long = "bsose_ggl_hj_pr207_icein_mitbulk_mar_iceobc2_ibobc_iceload_mitaidrag", note = "i156 air-ice bulk: Cd 2e-3, Ch = Ce 1.75e-3"),
     (short = "cpl_turn17",    long = "cpl_turn17",                                                          note = "17° ice-ocean turning angle, ice and ocean"),
     (short = "cpl_turn17_ne6e6", long = "cpl_turn17_ne6e6",                                                 note = "cpl_turn17 on NumericalEarth 6e6d5389, Oceananigans 0.118.3, ClimaSeaIce 0.7.4"),
+    (short = "cpl_hc05", long = "cpl_hc05",                                                                 note = "cpl_turn17_ne6e6 with ice_consolidation_thickness 0.5 m (MITgcm HO)"),
     # -- B-SOSE surface-flux (ocean-only) lineage --
     (short = "flx0",          long = "bsose_ggl_hj_pr207_bsoseflux",                                       note = "B-SOSE surface fluxes, ice load in η"),
     (short = "flx0_faces",    long = "bsose_ggl_hj_pr207_bsoseflux_faces",                                 note = "flx0 with face fluxes"),

@@ -15,6 +15,9 @@
 # domain-mean η drifts; B-SOSE's mean moves with its own volume), so only the spatial pattern of η counts.
 # INVERSE BAROMETER (IB=1, default, as front_position.jl): B-SOSE's ETAN carries -(p - p̄)/(ρ₀ g) and the runs' η does
 # not (tools/ib_check.jl); + (p - p̄)/(ρ₀ g) from ERA5 msl over the same 5 days is added back to B-SOSE. IB=0 skips it.
+# From cpl_turn17_ne6e6 on, a run forced with ERA5 pressure carries it as well: such a run (its file's "boundaries"
+# attribute names the ERA5 sea-level pressure; RUN_IB=1 or 0 forces it) gets the same correction over the same 5 days.
+# In a window with no ERA5 correction (across New Year) neither B-SOSE nor such a run is corrected.
 # THE RUN'S η FILE. Runs before _iceobc wrote η Δz / H; as in front_position.jl, if record 1 has no gradient, η is
 # rebuilt as file × H / Δz, Δz fitted against B-SOSE's initial monthly ETAN (correlation must exceed 0.95).
 # SEA-ICE LOAD (ICE_LOAD=1, default): MITgcm's sea ice presses on the ocean, so B-SOSE's ETAN sits lower under ice by
@@ -31,7 +34,7 @@
 # WRITES OUTDIR/<RUN>_eke_maps.png (B-SOSE, each run, and log10 run/B-SOSE), OUTDIR/<RUN>_eke_profiles.png (zonal-mean
 # EKE by latitude; band EKE window by window). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), ERA5_DIR ($BSOSE_DIR/era5), IB (1), SIDE_DEG (1.0),
-#      BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
+#      RUN_IB (auto, 1, 0), BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
@@ -48,6 +51,10 @@ const ERA5_DIR  = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
 const DIR       = get(ENV, "DIR", ".")
 const OUTDIR    = get(ENV, "OUTDIR", "plots")
 const IB        = get(ENV, "IB", "1") != "0"
+const RUN_IB    = get(ENV, "RUN_IB", "auto")
+RUN_IB in ("auto", "1", "0") || error("RUN_IB must be auto, 1 or 0")
+"Does the run's η carry the inverse barometer? Its writer names the ERA5 pressure forcing in the boundaries attribute."
+run_has_ib(ds) = RUN_IB == "auto" ? occursin("ERA5 sea-level pressure", string(get(ds.attrib, "boundaries", ""))) : RUN_IB == "1"
 const SIDE_DEG  = parse(Float64, get(ENV, "SIDE_DEG", "1.0"))
 const EDGES     = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))
 const TOKEN     = get(ENV, "SSH_TOKEN", "SSH")
@@ -70,6 +77,7 @@ struct RunEta
     days::Vector{DateTime}
     scale::Matrix{Float64}
     note::String
+    ib::Bool          # η carries the inverse barometer (forced with ERA5 pressure): removed window by window
 end
 
 function bsose_monthly_etan(λ, φ, date)
@@ -116,7 +124,9 @@ function open_run(name)
         scale = s .* Hc
         note = @sprintf("η REBUILT as file × H / Δz (fitted Δz %.2f m, r = %.4f)", 1 / s, r)
     end
-    return RunEta(name, ds, days, scale, note), λ, φ
+    ib = IB && run_has_ib(ds)
+    ib && (note *= "; its inverse barometer removed (forced with ERA5 pressure)")
+    return RunEta(name, ds, days, scale, note, ib), λ, φ
 end
 
 read_eta(ds, n) = (A = ds["η"]; f64(ndims(A) == 4 ? A[:, :, 1, n] : A[:, :, n]))
@@ -244,6 +254,11 @@ function main()
             if P !== nothing
                 X = P ./ ρ₀g; X[.!isfinite.(B)] .= NaN
                 B .+= X .- nanmean(X); nib += 1
+                for k in 1:nr
+                    runs[k].ib || continue
+                    Xr = P ./ ρ₀g; Xr[.!isfinite.(rw[k])] .= NaN
+                    rw[k] .+= Xr .- nanmean(Xr)
+                end
             end
         end
         if ICE_LOAD

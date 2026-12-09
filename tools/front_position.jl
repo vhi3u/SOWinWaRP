@@ -30,6 +30,11 @@
 # run's 15-18% larger 47-55S Δη. So by default (IB=1) B-SOSE's monthly ETAN gets + (p - p̄)/(ρ₀ g) back, from ERA5 msl
 # monthly means (ERA5_DIR, default $BSOSE_DIR/era5) with p̄ the month's mean over the wet columns, and the datum is fitted
 # over the months both CTOH and ERA5 cover. IB=0 compares the raw ETAN, as before 2026-11-24.
+# RUNS FORCED WITH PRESSURE (2026-12-09). From cpl_turn17_ne6e6 on (NumericalEarth 6e6d5389) the child feels ERA5 msl, so
+# its η carries the inverse barometer too; read raw, it flattened the 47-55S Δη by ~0.17 m (ratio 0.84) and moved every
+# front north. Such a run's η gets the same + (p - p̄)/(ρ₀ g), month by month, when its file's "boundaries" attribute
+# names the ERA5 sea-level pressure (RUN_IB=auto, default; RUN_IB=1 or 0 forces it). The first-month daily check below
+# is left raw (monthly pressure would not match daily η). With IB=0 neither side is corrected.
 #
 # STRENGTH. Δη = zonal-mean η at STRENGTH_N minus at STRENGTH_S (default 47S and 55S): the surface geostrophic
 # transport across the SAF band. Independent of the datum.
@@ -38,7 +43,8 @@
 #         against longitude, and Δη. STDOUT: the monthly table and the mean offsets, whole run, year 1, year 2.
 #
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), SIDE_DEG (1.0), LAT_S (-62), LAT_N (-45.5), OFFSET (fitted),
-#      STRENGTH_S (-55), STRENGTH_N (-47), MIN_DAYS (20, days of run output for a month to count), IB (1), ERA5_DIR.
+#      STRENGTH_S (-55), STRENGTH_N (-47), MIN_DAYS (20, days of run output for a month to count), IB (1), ERA5_DIR,
+#      RUN_IB (auto: remove the run's own inverse barometer if its file says it was forced with ERA5 pressure; 1, 0).
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
@@ -59,6 +65,10 @@ const STRENGTH_N = parse(Float64, get(ENV, "STRENGTH_N", "-47"))
 const MIN_DAYS   = parse(Int, get(ENV, "MIN_DAYS", "20"))
 const IB         = get(ENV, "IB", "1") != "0"
 const ERA5_DIR   = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
+const RUN_IB     = get(ENV, "RUN_IB", "auto")
+RUN_IB in ("auto", "1", "0") || error("RUN_IB must be auto, 1 or 0")
+"Does the run's η carry the inverse barometer? Its writer names the ERA5 pressure forcing in the boundaries attribute."
+run_has_ib(ds) = RUN_IB == "auto" ? occursin("ERA5 sea-level pressure", string(get(ds.attrib, "boundaries", ""))) : RUN_IB == "1"
 const ρ₀g        = 1027.0 * 9.81
 const FRONTS     = (("PF", -0.3, "CTOH_PolarFront_weekly_1993_2025.nc", "PF"),
                     ("SAF", -0.1, "CTOH_SubantarcticFront_weekly_1993_2025.nc", "SAF"),
@@ -99,6 +109,7 @@ function main()
     fs = NCDataset(path)
     λ, φ = f64(fs["λ_caa"][:]), f64(fs["φ_aca"][:])
     start = DateTime(string(fs.attrib["start_date"]))
+    runib = IB && run_has_ib(fs)
     tsec = f64(fs["time"][:])
     days = [start + Millisecond(round(Int, 1000s)) for s in tsec]
     landmask = if haskey(fs, "bottom_height")
@@ -196,11 +207,23 @@ function main()
         note = @sprintf("η REBUILT as file × H / Δz: fitted Δz = %.2f m (top cell %.2f m), correlation with B-SOSE's initial ETAN %.4f, residual RMS %.3f m",
                         1 / sfit, dztop, r, sqrt(mean(abs2, sfit .* x .- y)))
     end
-    for (k, H) in runm
+    for (k, H) in sort(collect(runm))
         H = H .* scale; H[.!isfinite.(H)] .= NaN
         landmask === nothing || (H[landmask] .= NaN)
+        if runib                                                       # the run's own inverse barometer (header)
+            if era5_file(k[1]) === nothing
+                @warn "no ERA5 msl for $k: month dropped (the run's η carries the inverse barometer)"
+                delete!(runm, k); continue
+            end
+            X = msl_on_run(k) ./ ρ₀g
+            X[.!isfinite.(H)] .= NaN
+            H .+= X .- nanmean(X)
+        end
         runm[k] = H
     end
+    rmonths = sort(collect(keys(runm)))
+    isempty(rmonths) && error("no run month left with ERA5 msl")
+    note *= runib ? "; the run's inverse barometer removed (forced with ERA5 pressure)" : ""
     @info note
 
     # ── does the run's Δη start at B-SOSE's, or jump? Day by day over the first month ─────────────
@@ -214,6 +237,7 @@ function main()
         Δr = strength(H[keepi, :], φ)
         println(@sprintf("    day %2d (%s)  run %.3f  ratio %.3f", n - 1, Date(days[n]), Δr, Δr / Δb0))
     end
+    runib && println("    (daily η here is raw: it still holds the run's inverse barometer; the monthly table does not)")
 
     # ── CTOH: per calendar month, the median latitude over 91-149E of every weekly record in it ───
     lon_lo, lon_hi = λ[first(keepi)], λ[last(keepi)]
@@ -280,6 +304,7 @@ function main()
             haskey(ENV, "OFFSET") ? "OFFSET" : "fitted", length(common))
     for (q, f) in enumerate(FRONTS); @printf("  %s %.2f (CTOH %.2f)", f[1], bfit[q], ctoh_mean[q]); end
     println("\n  run: ", note)
+    runib && println("  run: η + (p - p̄)/(ρ₀ g) from ERA5 msl, monthly: its own inverse barometer removed (RUN_IB=0 keeps it)")
     println(IB ? "  B-SOSE: ETAN + (p - p̄)/(ρ₀ g) from ERA5 msl, its inverse-barometer part removed (IB=0 for the raw ETAN)" :
                  "  B-SOSE: raw ETAN, inverse-barometer part kept (IB=0)")
     println("  latitude °N (negative = south); Δη = zonal-mean η at $(STRENGTH_N) minus $(STRENGTH_S), m; drift = run's domain-mean η - B-SOSE's")
