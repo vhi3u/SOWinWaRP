@@ -27,10 +27,10 @@
 # of growth is 35 W/m² (ρᵢ L = 3.0e8 J/m³).
 #
 # B-SOSE (BSOSE_DIR, optional): ΔV per band and month from its 5-day SIheff, the window centres
-# interpolated to the same month boundaries. Its growth/drift split (2026-12-09) comes from its monthly
-# 2-D fluxes, AtmQnet, oceQnet, SIatmFW, SIempmr (BSOSE_DIR if downloaded, else read remotely from the
-# SOSE server, BSOSE_URL): net freezing = (AtmQnet + oceQnet)/(ρᵢ L), drift = ΔV - freezing. B-SOSE wrote
-# no SIdHb* diagnostics, so its air/ocean split is not the run's (see the B-SOSE'S OWN SPLIT table).
+# interpolated to the same month boundaries. Its growth/drift split (2026-12-09): drift EXACTLY from its
+# 5-day SIuheff/SIvheff across every band edge and the open sides (BSOSE_DIR), freezing = ΔV - drift.
+# (Freezing from its monthly AtmQnet + oceQnet came out ~2x what its transports allow, and was dropped.)
+# B-SOSE wrote no SIdHb* diagnostics, so it has no air/ocean split.
 #
 # DRIFT AS SALT (after Gülk et al. 2024 eq. 6): ice carried out of a band leaves its brine behind and
 # takes its fresh water elsewhere. Per band and ice year (March to February, whole years only) and per
@@ -190,72 +190,68 @@ if !isempty(BSOSE_DIR)
     end
 end
 
-# ── B-SOSE's own split: net freezing and drift from its monthly heat and freshwater fluxes ─────────────────
-# B-SOSE wrote no ice-growth diagnostics, but its monthly 2-D fluxes close the budget (see the header):
-#   thermo = (AtmQnet + oceQnet) / (ρᵢ L)     net freezing, ice-equivalent (AtmQnet + up, oceQnet + down)
-#   mass   = (SIatmFW + SIempmr) / ρᵢ          ice + snow mass change, snowfall on the ice included (a check)
-#   drift  = total - thermo                    total = its SIheff ΔV above
-#   atm    = AtmQnet/(ρᵢL), ocean = oceQnet/(ρᵢL): the two parts of thermo. NOT the run's air/ocean: B-SOSE's
-#            atm is the whole surface's heat loss, open water included, and its ocean the ocean's net gain (< 0 when the
-#            ocean gives heat up, to the ice or to the air through leads).
-# Files: BSOSE_DIR/<VAR>_bsoseI156_2013to2024_monthly.nc if present, else read remotely from BSOSE_URL (no download).
-const BSOSE_URL = get(ENV, "BSOSE_URL", "https://sose.ucsd.edu/SO6/ITER156/MONTHLY")
-const ρᵢB, LB = 910.0, 3.34e5                         # MITgcm pkg/seaice SEAICE_rhoIce, SEAICE_lhFusion
-bsplit = Dict(k => fill(NaN, nb, length(months)) for k in (:thermo, :drift, :atm, :ocean, :mass))
+# ── B-SOSE's own split, exact: drift from its ice transports, freezing as the remainder ─────────────────────
+# B-SOSE wrote no ice-growth diagnostics. Its 5-day SIuheff/SIvheff (m²/s, accumulated every time step, MITgcm C grid:
+# SIuheff[i] on the WEST face of cell i, SIvheff[j] on the SOUTH face of cell j) give the ice crossing every band edge and
+# the open sides exactly, so per band and month
+#   drift  = in across the band's south edge - out across its north edge + in through the west face - out through the east
+#   thermo = total - drift          (total = its SIheff ΔV above)
+# (2026-12-09: the first version took freezing from AtmQnet + oceQnet and got ~2x the growth the transports allow: dropped.)
+bsplit = Dict(k => fill(NaN, nb, length(months)) for k in (:thermo, :drift, :south, :north, :west, :east))
 bsplit_note = ""
-bsose_src(var) = (f = joinpath(BSOSE_DIR, "$(var)_bsoseI156_2013to2024_monthly.nc");
-                  isfile(f) ? f : "$(BSOSE_URL)/$(var)_bsoseI156_2013to2024_monthly.nc#mode=bytes")
-let geomb = joinpath(BSOSE_DIR, "surfTflx_bsoseI156_2013to2024_monthly.nc")
-    if isempty(BSOSE_DIR) || !isfile(geomb)
-        global bsplit_note = "not computed: no $(basename(geomb)) in BSOSE_DIR"
+bsose_5day(token, y) = joinpath(BSOSE_DIR, "$(token)_bsoseI156_$(y)_5day.nc")
+let geomb = joinpath(BSOSE_DIR, "surfTflx_bsoseI156_2013to2024_monthly.nc"), years = first(months)[1]:last(months)[1]
+    file5 = bsose_5day
+    need = [geomb; [file5(t, y) for y in years for t in ("SIuheff", "SIvheff")]]
+    miss = filter(!isfile, need)
+    if isempty(BSOSE_DIR) || !isempty(miss)
+        global bsplit_note = "not computed: missing $(join(basename.(miss), ", "))"
     else
-        try
-            gd = NCDataset(geomb)
-            xc, yc = g(gd["XC"][:]), g(gd["YC"][:])
-            IRb = let r = findall(x -> λ[1] - 1/12 <= x <= λ[end] + 1/12, xc); minimum(r):maximum(r) end
-            JRb = let r = findall(y -> EDGES[1] <= y < EDGES[end], yc); minimum(r):maximum(r) end
-            bw  = g(gd["Depth"][IRb, JRb]) .> 0
-            rAb = haskey(gd, "rA") ? g(gd["rA"][IRb, JRb]) :
-                  [(6.371e6 * deg2rad(xc[2] - xc[1]))^2 * cosd(y) for _ in IRb, y in yc[JRb]]
-            close(gd)
-            bnd = [findfirst(b -> EDGES[b] <= y < EDGES[b+1], 1:nb) for y in yc[JRb]]
-            masks = [[bw[i, j] && bnd[j] == b for i in axes(bw, 1), j in axes(bw, 2)] for b in 1:nb]
-            # band integrals per run month: W (heat) or kg/s (fresh water)
-            integ = Dict{Symbol, Matrix{Float64}}()
-            for (key, var) in ((:atm, "AtmQnet"), (:ocean, "oceQnet"), (:fwa, "SIatmFW"), (:emp, "SIempmr"))
-                src = bsose_src(var)
-                @info "B-SOSE $var from $(startswith(src, "http") ? "the SOSE server (remote read)" : src)"
-                NCDataset(src) do d
-                    name = first(k for k in keys(d) if ndims(d[k]) >= 3)
-                    mk = [(year(t), month(t)) for t in DateTime.(d["time"][:]) .- Day(14)]   # stamps sit at month ends
-                    want = [findfirst(==(ym), mk) for ym in months]
-                    have = filter(!isnothing, want)
-                    isempty(have) && error("$var holds none of the run's months")
-                    n1, n2 = extrema(have)
-                    v = d[name]
-                    X = z(g(ndims(v) == 4 ? v[IRb, JRb, 1, n1:n2] : v[IRb, JRb, n1:n2]))
-                    M = fill(NaN, nb, length(months))
-                    for m in eachindex(months)
-                        want[m] === nothing && continue
-                        Xm = @view X[:, :, want[m] - n1 + 1]
-                        for b in 1:nb; M[b, m] = sum(Xm[masks[b]] .* rAb[masks[b]]); end
-                    end
-                    integ[key] = M
-                end
+        R = 6.371e6
+        gd = NCDataset(geomb); xc, yc = g(gd["XC"][:]), g(gd["YC"][:]); bw = g(gd["Depth"][:, :]) .> 0; close(gd)
+        dλB = xc[2] - xc[1]; Δλ = λ[2] - λ[1]
+        λW, λE = λ[1] - Δλ/2, λ[end] + Δλ/2
+        iW = argmin(abs.(xc .- dλB/2 .- λW)); iE = argmin(abs.(xc .- dλB/2 .- λE))
+        Ir = iW:iE-1
+        yface = [(yc[j-1] + yc[j]) / 2 for j in 2:length(yc)]          # yface[k] is the south face of row k + 1
+        jE = [1 + argmin(abs.(yface .- e)) for e in EDGES]               # the face row at each band edge
+        dyB = [R * deg2rad((yc[min(j+1, end)] - yc[max(j-1, 1)]) / (min(j+1, length(yc)) - max(j-1, 1))) for j in eachindex(yc)]
+        dxB(j) = R * cosd((yc[j-1] + yc[j]) / 2) * deg2rad(dλB)
+        @info @sprintf("B-SOSE exact split: faces at %.3fE and %.3fE; band edges at %s", xc[iW] - dλB/2, xc[iE] - dλB/2,
+                       join([@sprintf("%.2f", (yc[j-1] + yc[j]) / 2) for j in jE], ", "))
+        pick(d, names) = d[first(k for k in names if haskey(d, k))]
+        centres = DateTime[]
+        rec = Dict(k => Vector{Vector{Float64}}() for k in (:south, :north, :west, :east))   # per record, per band, m³/s
+        for y in years
+            du, dv = NCDataset(file5("SIuheff", y)), NCDataset(file5("SIvheff", y))
+            QU, QV = pick(du, ("SIuheff", "SIUHEFF")), pick(dv, ("SIvheff", "SIVHEFF"))
+            size(QU)[1:2] == size(bw) || error("SIuheff is $(size(QU)), XC×YC is $(size(bw))")
+            size(QV, 1) == size(bw, 1) && size(QV, 2) >= size(bw, 2) || error("SIvheff is $(size(QV)), XC×YC is $(size(bw))")
+            stamps = DateTime.(du["time"][:])
+            stamps == DateTime.(dv["time"][:]) || error("SIuheff and SIvheff $y records differ")
+            for n in eachindex(stamps)
+                push!(centres, stamps[n] - Hour(60))
+                uW = z(g(QU[iW, :, n])); uE = z(g(QU[iE, :, n]))
+                v  = [z(g(QV[Ir, j, n])) for j in jE]                       # each edge's face row
+                rows(b) = jE[b]:jE[b+1]-1
+                push!(rec[:south], [sum(bw[i, jE[b]] ? v[b][k] * dxB(jE[b]) : 0.0 for (k, i) in enumerate(Ir)) for b in 1:nb])
+                push!(rec[:north], [-sum(bw[i, jE[b+1]-1] ? v[b+1][k] * dxB(jE[b+1]) : 0.0 for (k, i) in enumerate(Ir)) for b in 1:nb])
+                push!(rec[:west],  [sum(bw[iW, j] ? uW[j] * dyB[j] : 0.0 for j in rows(b); init = 0.0) for b in 1:nb])
+                push!(rec[:east],  [-sum(bw[iE-1, j] ? uE[j] * dyB[j] : 0.0 for j in rows(b); init = 0.0) for b in 1:nb])
             end
-            for (m, (y, mo)) in enumerate(months)
-                secs = daysinmonth(Date(y, mo)) * 86400.0
-                for b in 1:nb
-                    bsplit[:atm][b, m]    = integ[:atm][b, m] * secs / (ρᵢB * LB) / KM3
-                    bsplit[:ocean][b, m]  = integ[:ocean][b, m] * secs / (ρᵢB * LB) / KM3
-                    bsplit[:thermo][b, m] = bsplit[:atm][b, m] + bsplit[:ocean][b, m]
-                    bsplit[:mass][b, m]   = (integ[:fwa][b, m] + integ[:emp][b, m]) * secs / ρᵢB / KM3
-                    bsplit[:drift][b, m]  = bsose[b, m] - bsplit[:thermo][b, m]
-                end
+            close(du); close(dv)
+        end
+        for (m, ym) in enumerate(months)
+            rs = [n for n in eachindex(centres) if (year(centres[n]), month(centres[n])) == ym]
+            isempty(rs) && continue
+            secs = daysinmonth(Date(ym...)) * 86400.0
+            for k in (:south, :north, :west, :east), b in 1:nb
+                bsplit[k][b, m] = mean(rec[k][n][b] for n in rs) * secs / KM3
             end
-        catch err
-            global bsplit_note = "not computed: $(sprint(showerror, err))"
-            @warn "B-SOSE's own split skipped" exception = err
+            for b in 1:nb
+                bsplit[:drift][b, m]  = bsplit[:south][b, m] + bsplit[:north][b, m] + bsplit[:west][b, m] + bsplit[:east][b, m]
+                bsplit[:thermo][b, m] = bsose[b, m] - bsplit[:drift][b, m]
+            end
         end
     end
 end
@@ -316,10 +312,9 @@ end
 
 # ── B-SOSE's own split, beside the run's ─────────────────────────────────────────────────────────
 println("\n", "="^104)
-println("B-SOSE'S OWN SPLIT, against $RUN -- km³ per month (B-SOSE ice-equivalent at ρᵢ 910, L 3.34e5), + = more ice")
-println("  B-SOSE thermo = (AtmQnet + oceQnet)/(ρᵢL);  drift = its total - thermo;  atm, ocean = the two parts of thermo")
-println("  (B-SOSE's atm = heat lost to the air over ice AND leads; ocean = the ocean's net heat gain: not the run's air/ocean)")
-println("  mass = (SIatmFW + SIempmr)/ρᵢ, ice + snow, snowfall included: a check on thermo's sign (close in winter)")
+println("B-SOSE'S OWN SPLIT (exact transports), against $RUN -- km³ per month, + = more ice / INTO the band")
+println("  B-SOSE drift = in across the south edge + across the north edge + through the west face + through the east face")
+println("  (each + into the band; SIuheff/SIvheff 5-day); B-SOSE thermo = its total - drift: net freezing")
 println("="^104)
 if !isempty(bsplit_note)
     println("  ", bsplit_note)
@@ -327,24 +322,25 @@ else
     for b in 1:nb
         all(x -> abs(x) < 0.05 || isnan(x), budget[:thermo][b, :]) && all(x -> abs(x) < 0.05 || isnan(x), bsplit[:thermo][b, :]) && continue
         println("\n  ", band_name(b))
-        println("  month    |   run: total   thermo    drift | B-SOSE: total   thermo    drift |      atm    ocean |     mass")
+        println("  month    |   run: total   thermo    drift | B-SOSE: total   thermo    drift |  B-SOSE drift: south   north    west    east")
         for m in eachindex(months)
-            println(@sprintf("  %s  | %13.1f %8.1f %8.1f | %14.1f %8.1f %8.1f | %8.1f %8.1f | %8.1f",
+            println(@sprintf("  %s  | %13.1f %8.1f %8.1f | %14.1f %8.1f %8.1f | %20.1f %7.1f %7.1f %7.1f",
                              label(months[m]), budget[:total][b, m], budget[:thermo][b, m], budget[:drift][b, m],
                              bsose[b, m], bsplit[:thermo][b, m], bsplit[:drift][b, m],
-                             bsplit[:atm][b, m], bsplit[:ocean][b, m], bsplit[:mass][b, m]))
+                             bsplit[:south][b, m], bsplit[:north][b, m], bsplit[:west][b, m], bsplit[:east][b, m]))
         end
     end
     if !isempty(periods)
         println("\n  BY PERIOD: freezing and drift, run against B-SOSE, km³, and the drift as salt over the top $(SALT_H) m (g/kg)")
-        println("  band     | period              |  run thermo    drift   ΔS drift | B-SOSE thermo    drift   ΔS drift")
+        println("  band     | period              |  run thermo    drift   ΔS drift | B-SOSE thermo    drift   ΔS drift |  B-SOSE drift: north   west   east")
         for b in 1:nb
             all(x -> abs(x) < 0.05 || isnan(x), budget[:thermo][b, :]) && continue
             for (name, ms) in periods
                 rt, rd = sum(budget[:thermo][b, ms]), sum(budget[:drift][b, ms])
                 bt, bd = sum(bsplit[:thermo][b, ms]), sum(bsplit[:drift][b, ms])
-                println(@sprintf("  %-8s | %-19s | %11.1f %8.1f %+10.3f | %13.1f %8.1f %+10.3f",
-                                 band_name(b), name, rt, rd, to_salt(rd, b), bt, bd, to_salt(bd, b)))
+                println(@sprintf("  %-8s | %-19s | %11.1f %8.1f %+10.3f | %13.1f %8.1f %+10.3f | %19.1f %6.1f %6.1f",
+                                 band_name(b), name, rt, rd, to_salt(rd, b), bt, bd, to_salt(bd, b),
+                                 sum(bsplit[:north][b, ms]), sum(bsplit[:west][b, ms]), sum(bsplit[:east][b, ms])))
             end
         end
     end

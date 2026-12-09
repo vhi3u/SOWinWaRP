@@ -14,6 +14,8 @@
 # So this arm is "h_c = 0.5 as ClimaSeaIce implements it", not MITgcm's HO alone. Expect lower winter ℵ and more open
 # water in spring; volume may rise (faster thin-ice growth). Read: compare_nsidc (area, Oct-Dec), ice_growth_budget
 # (October air term, the per-month air table, coast frazil and export), compare_bsose (coast ΔS).
+# ONE YEAR, 2014-03-02 to 2015-03-02 (half the cost): a March start copies B-SOSE's ice at its minimum, and one year holds
+# the freeze-up, the October-December melt and the summer coast. Compare with cpl_turn17_ne6e6's first year.
 #
 # The run it copies:
 #
@@ -209,7 +211,7 @@ const ARCH     = GPU()
 start_date = DateTime(2014, 3, 2, 6)       # a native B-SOSE stamp: the nest looks the initial state up by exact date.
                                            # i156's monthly stamps drift ~10 h a month: February 2014's mean is
                                            # stamped 2014-03-02T06:00 (June's happens to be 2014-06-01T12:00).
-end_date   = SMOKE ? DateTime(2014, 3, 4, 6) : DateTime(2016, 3, 1, 6)    # 730 days (2016 is a leap year)
+end_date   = SMOKE ? DateTime(2014, 3, 4, 6) : DateTime(2015, 3, 2, 6)    # _HC05: ONE year, 365 days (header)
 const Δt_max = 30minutes     # the longest step the wizard may take; sets the barotropic substeps. See "Ocean"
 const CFL    = 0.8          # the wizard's horizontal Courant number, ocean and ice
 output_interval = SMOKE ? 6hours : 1days
