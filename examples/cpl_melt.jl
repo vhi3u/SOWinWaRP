@@ -195,6 +195,8 @@ const SMOKE    = false      # true: 2 days, 6-hourly output
 # the sea ice at the open sides (boundary_ice_velocity below).
 # They are separate files so that no setting changes between submissions: a job reads its script when it starts.
 const RUN_NAME = SMOKE ? "cpl_melt_smoke" : "cpl_melt"   # short names: src/run_registry.jl
+const RUN_DIAGNOSTICS = true                   # after the run, queue tools/run_diagnostics.jl as a CPU job (src/submit_diagnostics.jl)
+const DIAG_CONTROL    = "cpl_turn17_ne6e6"     # the run the diagnostics compare against
 
 # The packages this run is for (tools/pin_upgrade.jl). Stop now, not two years from now, if the checkout has others.
 let want = (NumericalEarth = v"0.9.5", Oceananigans = v"0.118.3", ClimaSeaIce = v"0.7.4"),
@@ -1125,3 +1127,6 @@ end
 
 @info "output: $(RUN_NAME)_{surface,midlon,free_surface,surface_fluxes,eke,sea_ice,sea_ice_fluxes,z105,z200}.nc in $(pwd())"
 run!(simulation)
+
+include(joinpath(@__DIR__, "..", "src", "submit_diagnostics.jl"))
+RUN_DIAGNOSTICS && !SMOKE && submit_diagnostics(RUN_NAME, DIAG_CONTROL)
