@@ -36,6 +36,9 @@
 #   <RUN>_nsidc_maps.png     run - NSIDC concentration each month on longitude/latitude axes (south of MAP_NORTH, -55),
 #                            fixed colour limit ±0.6, NSIDC's 15% edge black, the run's red; the IIEE in each title
 #   <RUN>_nsidc_edge.png     ice-edge latitude by longitude in March and September (and June, December) of each year
+#   <RUN>_nsidc_seasonal.png the coverage by season (MAM, JJA, SON, DJF, mean over the record): NSIDC, run, B-SOSE side by
+#                            side, run − NSIDC, B-SOSE − NSIDC, and the run's systematic share mean²/rms² of its monthly Δ
+#   <RUN>_nsidc_duration.png ice season, months a year with ℵ ≥ 0.15: NSIDC, run, B-SOSE and the differences
 #
 # LOGIN-NODE SAFE: NCDatasets and 2-D fields.
 #
@@ -229,6 +232,7 @@ const REGIONS = [("all", compared),
                  ("offshore (3+ cells)", compared .& (adjacency .>= 3))]
 
 ok(A, B) = isfinite(A) && isfinite(B)
+nanmean_(A) = (v = filter(isfinite, vec(A)); isempty(v) ? NaN : mean(v))
 area(A, mask)   = sum((mask[c] && isfinite(A[c])) ? A[c] * cell_area[c] : 0.0 for c in eachindex(A)) / 1e9
 extent(A, mask) = sum((mask[c] && isfinite(A[c]) && A[c] >= EDGE) ? cell_area[c] : 0.0 for c in eachindex(A)) / 1e9
 """Integrated ice-edge error of A against the observations O: (over, under), 10³ km²."""
@@ -368,4 +372,91 @@ if !isempty(edge_months)
     end
     Legend(fig[nrow + 1, 1:ncol], ax1; orientation = :horizontal, framevisible = false)
     f = joinpath(OUTDIR, "$(RUN)_nsidc_edge.png"); save(f, fig); @info "wrote $f"
+end
+
+# ── Seasonal maps: the coverage itself, side by side, and the systematic part of the error (2026-12-10) ─────────
+# Per season (MAM, JJA, SON, DJF) the mean over every month of that season in the record, for NSIDC, the run and
+# B-SOSE; then run − NSIDC and B-SOSE − NSIDC; then the run's systematic share mean²/rms² of its monthly Δ in that
+# season (1: the same error every month; 0: it changes from month to month). Black: NSIDC's 15% edge on every panel.
+const SEASONS = (("MAM", (3, 4, 5)), ("JJA", (6, 7, 8)), ("SON", (9, 10, 11)), ("DJF", (12, 1, 2)))
+common_months = [k for k in months if all(haskey(D, k) for (_, D) in sources)]
+smean(D, ks) = sum(ifelse.(compared, D[k], 0.0) for k in ks) ./ length(ks)
+isempty(common_months) && error("no month that NSIDC, the run" * (bsose_ℵ === nothing ? "" : ", B-SOSE") * (ref_ℵ === nothing ? "" : " and REF") * " all have")
+let rowsS = [(s, [k for k in common_months if k[2] in ms]) for (s, ms) in SEASONS]
+    rowsS = filter(r -> !isempty(r[2]), rowsS)
+    hasB  = bsose_ℵ !== nothing
+    cols  = vcat(["NSIDC", "run"], hasB ? ["B-SOSE"] : String[], ["run − NSIDC"], hasB ? ["B-SOSE − NSIDC"] : String[],
+                 ["run systematic share"])
+    nr, nc = length(rowsS), length(cols)
+    fig = Figure(size = (290 * nc + 220, 210 * nr + 150))
+    Label(fig[0, 1:nc], "$RUN: sea-ice concentration by season, $(label(first(common_months))) to $(label(last(common_months)))",
+          fontsize = 18, font = :bold)
+    local hc, hd, hs
+    for (r, (s, ks)) in enumerate(rowsS)
+        O = smean(nsidc_ℵ, ks); R = smean(run_ℵ, ks); B = hasB ? smean(bsose_ℵ, ks) : nothing
+        Δs = [ifelse.(compared, run_ℵ[k] .- nsidc_ℵ[k], NaN) for k in ks]
+        m  = sum(Δs) ./ length(ks); rm = sqrt.(sum(abs2.(d) for d in Δs) ./ length(ks))
+        share = ifelse.(rm .> 0.02, m .^ 2 ./ rm .^ 2, NaN)          # cells where |Δ| stays under 0.02: no error to split
+        panels = vcat([(O, :conc), (R, :conc)], hasB ? [(B, :conc)] : Tuple[], [(R .- O, :diff)],
+                      hasB ? [(B .- O, :diff)] : Tuple[], [(share, :share)])
+        ext(A) = extent(A, compared)
+        subs = vcat([@sprintf("extent %.0f", ext(O)), @sprintf("extent %.0f", ext(R))], hasB ? [@sprintf("extent %.0f", ext(B))] : String[],
+                    [@sprintf("IIEE %.0f", sum(iiee(R, O, compared)))], hasB ? [@sprintf("IIEE %.0f", sum(iiee(B, O, compared)))] : String[],
+                    [@sprintf("area-mean share %.2f", nanmean_(share))])
+        for (c, ((A, kind), sub)) in enumerate(zip(panels, subs))
+            ax = Axis(fig[r, c]; title = r == 1 ? cols[c] : "", subtitle = sub, ylabel = c == 1 ? s : "",
+                      titlesize = 12, subtitlesize = 9, xticklabelsvisible = r == nr, yticklabelsvisible = c == 1,
+                      xticklabelsize = 9, yticklabelsize = 9, backgroundcolor = :gray85)
+            col = crop(ifelse.(compared, A, NaN))
+            if kind == :conc
+                hc = surface!(ax, LON, LAT, zeros(size(LON)); color = col, colormap = Reverse(:Blues), colorrange = (0, 1),
+                              nan_color = :gray85, shading = NoShading)
+            elseif kind == :diff
+                hd = surface!(ax, LON, LAT, zeros(size(LON)); color = col, colormap = :balance, colorrange = (-MAP_LIM, MAP_LIM),
+                              nan_color = :gray85, shading = NoShading)
+            else
+                hs = surface!(ax, LON, LAT, zeros(size(LON)); color = col, colormap = :viridis, colorrange = (0, 1),
+                              nan_color = :gray85, shading = NoShading)
+            end
+            contour!(ax, LON, LAT, crop(ifelse.(compared, O, 0.0)); levels = [EDGE], color = :black, linewidth = 1)
+            kind == :conc && A !== O && contour!(ax, LON, LAT, crop(ifelse.(compared, A, 0.0)); levels = [EDGE],
+                                                 color = :firebrick, linewidth = 1)
+            limits!(ax, λW, λE, φS, MAP_NORTH)
+        end
+    end
+    Colorbar(fig[1:nr, nc + 1], hc; label = "ℵ")
+    Colorbar(fig[1:nr, nc + 2], hd; label = "Δℵ (red: more ice than NSIDC)")
+    Colorbar(fig[1:nr, nc + 3], hs; label = "systematic share (1: same error every month)")
+    Label(fig[nr + 1, 1:nc], "Black: NSIDC's 15% edge; red: the panel's own. Extent and IIEE in 10³ km². Share left blank " *
+          "where the run's monthly |Δℵ| stays under 0.02.", fontsize = 11)
+    f = joinpath(OUTDIR, "$(RUN)_nsidc_seasonal.png"); save(f, fig); @info "wrote $f"
+end
+
+# ── Ice-season duration: months per year with ℵ ≥ 0.15 ──────────────────────────────────────────────────────────
+# Over the months all sources share, scaled to 12 months; a late retreat or an early advance makes it too long.
+let nyr = length(common_months) / 12
+    dur(D) = ifelse.(compared, sum(Float64.(D[k] .>= EDGE) for k in common_months) ./ nyr, NaN)
+    O = dur(nsidc_ℵ); R = dur(run_ℵ); B = bsose_ℵ === nothing ? nothing : dur(bsose_ℵ)
+    panels = vcat([("NSIDC", O, :d), ("run", R, :d)], B === nothing ? Tuple[] : [("B-SOSE", B, :d)],
+                  [("run − NSIDC", R .- O, :x)], B === nothing ? Tuple[] : [("B-SOSE − NSIDC", B .- O, :x)])
+    fig = Figure(size = (330 * length(panels) + 200, 420))
+    Label(fig[0, 1:length(panels)], @sprintf("%s: ice season, months a year with ℵ ≥ 0.15 (%d months of record)", RUN,
+          length(common_months)), fontsize = 16, font = :bold)
+    local hdur, hx
+    for (c, (name, A, kind)) in enumerate(panels)
+        ax = Axis(fig[1, c]; title = name, subtitle = kind == :x ? @sprintf("mean %+.2f months over ice-covered cells", nanmean_(ifelse.((O .> 0) .| (A .!= 0), A, NaN))) : "",
+                  titlesize = 12, subtitlesize = 9, yticklabelsvisible = c == 1, backgroundcolor = :gray85)
+        col = crop(A)
+        if kind == :d
+            hdur = surface!(ax, LON, LAT, zeros(size(LON)); color = col, colormap = :ice, colorrange = (0, 12),
+                            nan_color = :gray85, shading = NoShading)
+        else
+            hx = surface!(ax, LON, LAT, zeros(size(LON)); color = col, colormap = :balance, colorrange = (-4, 4),
+                          nan_color = :gray85, shading = NoShading)
+        end
+        limits!(ax, λW, λE, φS, MAP_NORTH)
+    end
+    Colorbar(fig[1, length(panels) + 1], hdur; label = "months a year")
+    Colorbar(fig[1, length(panels) + 2], hx; label = "Δ months (red: ice season too long)")
+    f = joinpath(OUTDIR, "$(RUN)_nsidc_duration.png"); save(f, fig); @info "wrote $f"
 end
