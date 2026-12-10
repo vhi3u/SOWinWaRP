@@ -196,7 +196,8 @@ function main()
             isempty(hits) && continue
             p = joinpath(BSOSE_DIR, first(hits))
             NCDataset(p) do d
-                v = first(k for k in keys(d) if ndims(d[k]) >= 3)
+                ks = collect(keys(d)); i = findfirst(k -> lowercase(k) == lowercase(tok), ks)
+                v = i === nothing ? first(k for k in ks if ndims(d[k]) >= 3) : ks[i]   # the variable by name, else the first field
                 for (n, t) in enumerate(d["time"][:]); push!(get!(dst, monthkey(DateTime(t) - Hour(60)), Tuple{String, String, Int}[]), (p, v, n)); end
             end
         end
@@ -332,7 +333,7 @@ function main()
         Hb = bsose_dynamic(nb); Hr = runm[mk]
         both = isfinite.(Hb) .& isfinite.(Hr)
         drift = mean(Hr[both]) - mean(Hb[both])                    # the run's domain-mean η against B-SOSE's
-        free = ICE_LOAD ? both .& (bsose_load(mk) .== 0) : both     # cells B-SOSE kept ice-free all month
+        free = ICE_LOAD ? both .& (bsose_load(mk) .< 1e-3) : both   # cells B-SOSE kept (nearly) ice-free all month: < 1 mm of load
         drift0 = any(free) ? mean(Hr[free]) - mean(Hb[free]) : NaN
         Hr = Hr .- drift
         b = [nanmedian(front_line(Hb[keepi, :], φ, f[2] - offset)) for f in FRONTS]
