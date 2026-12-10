@@ -8,14 +8,15 @@
 # Months that are missing (the Dec 1987 - Jan 1988 gap, or not downloaded) are left out of the climatology and said so.
 #
 # WHAT. Sea-ice extent (cells with ℵ ≥ 0.15) in the sector, 10³ km², every month. The
-# climatology is the mean and standard deviation over CLIM years (default 1981-2010) for each calendar month.
+# climatology is the mean and standard deviation over CLIM years for each calendar month.
 #
 # PRINTS, for every month of the highlighted YEARS: extent, the climatology, the anomaly, the anomaly in σ, and its rank
 # among all years of the record for that calendar month (1 = most ice).
 # WRITES OUTDIR/nsidc_climatology.png: (top) the seasonal cycle, climatology ± 1σ and ± 2σ, each highlighted year on
 # top; (bottom) the monthly extent anomaly 1979-2024, the highlighted years shaded.
 #
-# ENV  NSIDC_DIR, OUTDIR (plots), LON_W (90), LON_E (150), LAT_N (-45), CLIM (1981-2010), YEARS (2014,2015,2016)
+# ENV  NSIDC_DIR, OUTDIR (plots), LON_W (90), LON_E (150), LAT_N (-45), YEARS (2014,2015,2016),
+#      CLIM (default 1981-2010 if downloaded, else every year there)
 
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
 
@@ -24,7 +25,6 @@ const NSIDC_DIR = get(ENV, "NSIDC_DIR", joinpath(BSOSE_DIR, "nsidc"))
 const OUTDIR    = get(ENV, "OUTDIR", "plots")
 const LON_W, LON_E = parse(Float64, get(ENV, "LON_W", "90")), parse(Float64, get(ENV, "LON_E", "150"))
 const LAT_N     = parse(Float64, get(ENV, "LAT_N", "-45"))
-const CLIM      = let s = split(get(ENV, "CLIM", "1981-2010"), '-'); parse(Int, s[1]):parse(Int, s[2]) end
 const YEARS     = parse.(Int, split(get(ENV, "YEARS", "2014,2015,2016"), ','))
 const EDGE      = 0.15
 mkpath(OUTDIR)
@@ -58,6 +58,15 @@ for (k, p) in files
     extent[k] = sum(cell_area[ok .& (c .>= EDGE)])
 end
 yrs = sort(unique(first.(keys(files))))
+# The climatology: CLIM if given; else 1981-2010 if those years are there; else every year downloaded (with a warning).
+const CLIM = if haskey(ENV, "CLIM")
+    let c = split(ENV["CLIM"], '-'); parse(Int, c[1]):parse(Int, c[2]) end
+elseif all(y -> y in yrs, 1981:2010)
+    1981:2010
+else
+    @warn "1981-2010 not all downloaded: the climatology is every year there, $(first(yrs))-$(last(yrs)), the highlighted years included"
+    first(yrs):last(yrs)
+end
 missing_clim = [(y, m) for y in CLIM, m in 1:12 if !haskey(extent, (y, m))]
 isempty(missing_clim) || @warn "$(length(missing_clim)) climatology months missing (e.g. $(first(missing_clim))): left out. " *
                                "YEARS=$(first(CLIM))-$(last(CLIM)) julia tools/download_nsidc.jl fetches them"
