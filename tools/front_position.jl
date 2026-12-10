@@ -36,6 +36,14 @@
 # names the ERA5 sea-level pressure (RUN_IB=auto, default; RUN_IB=1 or 0 forces it). The first-month daily check below
 # is left raw (monthly pressure would not match daily η). With IB=0 neither side is corrected.
 #
+# SEA-ICE LOAD (ICE_LOAD=1, default, 2026-12-10). MITgcm's sea ice presses on the ocean, so B-SOSE's ETAN sits lower
+# under ice by its mass, (ρᵢ SIheff + ρₛ SIhsnow)/ρ₀; the run's η has no such term and CTOH's ADT is ice-free. Left in,
+# winter ice pulled B-SOSE's domain mean down ~0.1-0.15 m, the drift removal below then lowered the run's η by as much
+# everywhere, and the ACC contours moved ~1° north in Aug-Oct (cpl_turn17_ne6e6: front offset vs drift r = 0.91). So
+# B-SOSE's ETAN gets the load back, monthly means of the 5-day SIheff/SIhsnow files (as compare_eke.jl; snow left out,
+# with a warning, if there is no SIhsnow file; a month with no SIheff record is dropped). The table also prints the
+# drift over the cells where B-SOSE had no ice that month (drift0): with the load back, the two should agree.
+#
 # STRENGTH. Δη = zonal-mean η at STRENGTH_N minus at STRENGTH_S (default 47S and 55S): the surface geostrophic
 # transport across the SAF band. Independent of the datum.
 #
@@ -44,7 +52,8 @@
 #
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), SIDE_DEG (1.0), LAT_S (-62), LAT_N (-45.5), OFFSET (fitted),
 #      STRENGTH_S (-55), STRENGTH_N (-47), MIN_DAYS (20, days of run output for a month to count), IB (1), ERA5_DIR,
-#      RUN_IB (auto: remove the run's own inverse barometer if its file says it was forced with ERA5 pressure; 1, 0).
+#      RUN_IB (auto: remove the run's own inverse barometer if its file says it was forced with ERA5 pressure; 1, 0),
+#      ICE_LOAD (1: add B-SOSE's sea-ice load back to its ETAN; 0 for the raw ETAN, as before 2026-12-10).
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
@@ -70,6 +79,8 @@ RUN_IB in ("auto", "1", "0") || error("RUN_IB must be auto, 1 or 0")
 "Does the run's η carry the inverse barometer? Its writer names the ERA5 pressure forcing in the boundaries attribute."
 run_has_ib(ds) = RUN_IB == "auto" ? occursin("ERA5 sea-level pressure", string(get(ds.attrib, "boundaries", ""))) : RUN_IB == "1"
 const ρ₀g        = 1027.0 * 9.81
+const ICE_LOAD   = get(ENV, "ICE_LOAD", "1") != "0"
+const ρᵢ, ρₛ, ρ₀  = 910.0, 330.0, 1027.0
 const FRONTS     = (("PF", -0.3, "CTOH_PolarFront_weekly_1993_2025.nc", "PF"),
                     ("SAF", -0.1, "CTOH_SubantarcticFront_weekly_1993_2025.nc", "SAF"),
                     ("NSAF", 0.0, "CTOH_NorthernSubantarcticFront_weekly_1993_2025.nc", "SAF_N"))
@@ -174,6 +185,42 @@ function main()
         X[.!isfinite.(H)] .= NaN
         return H .+ (X .- nanmean(X))
     end
+    # ── B-SOSE's sea-ice load, monthly mean of its 5-day records (see the header) ──────────────────
+    # 5-day stamps sit at the window's end; a record counts for the month its window centre falls in.
+    load_recs = Dict{Tuple{Int, Int}, Vector{Tuple{String, String, Int}}}()
+    snow_recs = Dict{Tuple{Int, Int}, Vector{Tuple{String, String, Int}}}()
+    if ICE_LOAD
+        yrs = first(rmonths)[1]:last(rmonths)[1]
+        for (tok, dst) in (("SIheff", load_recs), ("SIhsnow", snow_recs)), y in yrs
+            hits = filter(f -> lowercase(f) == lowercase("$(tok)_bsoseI156_$(y)_5day.nc"), readdir(BSOSE_DIR))
+            isempty(hits) && continue
+            p = joinpath(BSOSE_DIR, first(hits))
+            NCDataset(p) do d
+                v = first(k for k in keys(d) if ndims(d[k]) >= 3)
+                for (n, t) in enumerate(d["time"][:]); push!(get!(dst, monthkey(DateTime(t) - Hour(60)), Tuple{String, String, Int}[]), (p, v, n)); end
+            end
+        end
+        isempty(load_recs) && error("ICE_LOAD=1 needs B-SOSE's 5-day SIheff_bsoseI156_<year>_5day.nc in $BSOSE_DIR (ICE_LOAD=0 for the raw ETAN)")
+        isempty(snow_recs) && @warn "no SIhsnow_bsoseI156_<year>_5day.nc: the sea-ice load added back to B-SOSE leaves out snow"
+    end
+    read_on_run(p, v, n) = NCDataset(p) do d
+        A = d[v]; X = f64(ndims(A) == 4 ? A[:, jr, 1, n] : A[:, jr, n]); X = X[ib, jb .- first(jr) .+ 1]
+        replace(X, NaN => 0.0)
+    end
+    load_cache = Dict{Tuple{Int, Int}, Matrix{Float64}}()
+    "B-SOSE's monthly-mean sea-ice load (m of water) on the run's columns."
+    bsose_load(mk) = get!(load_cache, mk) do
+        L = sum(ρᵢ .* read_on_run(r...) for r in load_recs[mk]) ./ length(load_recs[mk])
+        haskey(snow_recs, mk) && (L = L .+ sum(ρₛ .* read_on_run(r...) for r in snow_recs[mk]) ./ length(snow_recs[mk]))
+        L ./ ρ₀
+    end
+    has_load(mk) = !ICE_LOAD || haskey(load_recs, mk)
+    "B-SOSE's dynamic η for record n: inverse barometer removed (IB) and sea-ice load added back (ICE_LOAD)."
+    bsose_dynamic(n) = (H = bsose_dyn(n); ICE_LOAD ? H .+ bsose_load(bmk[n]) : H)
+    for mk in rmonths
+        has_load(mk) || @warn "no B-SOSE SIheff 5-day record in $mk: month dropped (ICE_LOAD=1)"
+    end
+
     IB && isempty(era5_names) && error("IB=1 needs ERA5 msl in $ERA5_DIR (mean_sea_level_pressure_<YYYY>_*.nc); IB=0 compares the raw ETAN")
 
 
@@ -258,10 +305,10 @@ function main()
     end
 
     # ── the datum: one offset putting B-SOSE's mean fronts on CTOH's over the months both cover ──
-    common = [k for k in bmk if all(haskey(ctoh[f[1]], k) for f in FRONTS) && has_ib(k)]
+    common = [k for k in bmk if all(haskey(ctoh[f[1]], k) for f in FRONTS) && has_ib(k) && has_load(k)]
     isempty(common) && error("B-SOSE and CTOH share no month")
     Hmean = zeros(length(λ), length(φ))
-    for k in common; Hmean .+= bsose_dyn(findfirst(==(k), bmk)); end
+    for k in common; Hmean .+= bsose_dynamic(findfirst(==(k), bmk)); end
     Hmean ./= length(common)
     keepH = Hmean[keepi, :]
     ctoh_mean = [mean(ctoh[f[1]][k] for k in common) for f in FRONTS]
@@ -281,15 +328,17 @@ function main()
     rows = NamedTuple[]
     for mk in rmonths
         nb = findfirst(==(mk), bmk); nb === nothing && continue
-        has_ib(mk) || continue
-        Hb = bsose_dyn(nb); Hr = runm[mk]
+        (has_ib(mk) && has_load(mk)) || continue
+        Hb = bsose_dynamic(nb); Hr = runm[mk]
         both = isfinite.(Hb) .& isfinite.(Hr)
         drift = mean(Hr[both]) - mean(Hb[both])                    # the run's domain-mean η against B-SOSE's
+        free = ICE_LOAD ? both .& (bsose_load(mk) .== 0) : both     # cells B-SOSE kept ice-free all month
+        drift0 = any(free) ? mean(Hr[free]) - mean(Hb[free]) : NaN
         Hr = Hr .- drift
         b = [nanmedian(front_line(Hb[keepi, :], φ, f[2] - offset)) for f in FRONTS]
         r = [nanmedian(front_line(Hr[keepi, :], φ, f[2] - offset)) for f in FRONTS]
         c = [get(ctoh[f[1]], mk, NaN) for f in FRONTS]
-        push!(rows, (; mk, c, b, r, drift, sb = strength(Hb[keepi, :], φ), sr = strength(Hr[keepi, :], φ),
+        push!(rows, (; mk, c, b, r, drift, drift0, sb = strength(Hb[keepi, :], φ), sr = strength(Hr[keepi, :], φ),
                        lb = [front_line(Hb[keepi, :], φ, f[2] - offset) for f in FRONTS],
                        lr = [front_line(Hr[keepi, :], φ, f[2] - offset) for f in FRONTS]))
     end
@@ -307,15 +356,17 @@ function main()
     runib && println("  run: η + (p - p̄)/(ρ₀ g) from ERA5 msl, monthly: its own inverse barometer removed (RUN_IB=0 keeps it)")
     println(IB ? "  B-SOSE: ETAN + (p - p̄)/(ρ₀ g) from ERA5 msl, its inverse-barometer part removed (IB=0 for the raw ETAN)" :
                  "  B-SOSE: raw ETAN, inverse-barometer part kept (IB=0)")
-    println("  latitude °N (negative = south); Δη = zonal-mean η at $(STRENGTH_N) minus $(STRENGTH_S), m; drift = run's domain-mean η - B-SOSE's")
+    println(ICE_LOAD ? "  B-SOSE: + (ρᵢ SIheff + ρₛ SIhsnow)/ρ₀, monthly from the 5-day files: its sea-ice load added back (ICE_LOAD=0 for the raw ETAN)" :
+                       "  B-SOSE: sea-ice load left in ETAN (ICE_LOAD=0)")
+    println("  latitude °N (negative = south); Δη = zonal-mean η at $(STRENGTH_N) minus $(STRENGTH_S), m; drift = run's domain-mean η - B-SOSE's (removed); drift0 = the same over B-SOSE's ice-free cells")
     println(bar)
     @printf("  %-8s", "month")
     for f in FRONTS; @printf(" | %-6s %7s %7s %7s", f[1], "CTOH", "B-SOSE", "run"); end
-    @printf(" | %6s %6s | %6s\n", "Δη B", "Δη run", "drift")
+    @printf(" | %6s %6s | %6s %6s\n", "Δη B", "Δη run", "drift", "drift0")
     for r in rows
         @printf("  %d-%02d  ", r.mk...)
         for q in 1:nf; @printf(" | %-6s %7.2f %7.2f %7.2f", "", r.c[q], r.b[q], r.r[q]); end
-        @printf(" | %6.3f %6.3f | %+6.3f\n", r.sb, r.sr, r.drift)
+        @printf(" | %6.3f %6.3f | %+6.3f %+6.3f\n", r.sb, r.sr, r.drift, r.drift0)
     end
     y1 = [r for r in rows if DateTime(r.mk..., 1) < start + Day(365)]
     y2 = [r for r in rows if DateTime(r.mk..., 1) >= start + Day(365)]
