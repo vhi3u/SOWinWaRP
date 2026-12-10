@@ -38,6 +38,7 @@
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
+include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
 
@@ -345,7 +346,9 @@ function main()
     for b in eachindex(bands)
         eb = bandmean(eke[1], b)
         @printf("  %3.0f-%3.0fS | %9.1f", -bands[b][2], -bands[b][1], eb)
-        for k in 1:nr; er = bandmean(eke[k+1], b); @printf(" | %9.1f %12.2f", er, er / eb); end
+        for k in 1:nr; er = bandmean(eke[k+1], b); @printf(" | %9.1f %12.2f", er, er / eb)
+            score(runs[k].name, "1.5", @sprintf("EKE_ratio_%.0f-%.0fS", -bands[b][2], -bands[b][1]), er / eb)   # scorecard
+        end
         println()
     end
     if !isempty(y2)

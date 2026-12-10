@@ -32,6 +32,7 @@
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
+include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
@@ -233,6 +234,9 @@ for l in 1:nl
     @printf("  months %s, all years: model %.0f km³, B-SOSE %.0f km³ (v×h est %.0f) northward (fresh water %.1f vs %.1f cm)\n",
             join(WINTER, ','), tot(M.net[l, wk]), B === nothing ? NaN : tot(B.net[l, wk]), B === nothing ? NaN : tot(B.est[l, wk]),
             100 * fresh(tot(M.net[l, wk]) * KM3) / A, B === nothing ? NaN : 100 * fresh(tot(B.net[l, wk]) * KM3) / A)
+    yrs = length(unique(first.(months[wk])))                     # scorecard: winter export per year, and against B-SOSE
+    score(RUN, "2.4", "export_$(Int(-LINES[l]))S_km3_per_winter", tot(M.net[l, wk]) / yrs)
+    B === nothing || score(RUN, "2.4", "export_$(Int(-LINES[l]))S_ratio_to_BSOSE", tot(M.net[l, wk]) / tot(B.net[l, wk]))
 end
 println()
 

@@ -49,6 +49,7 @@
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
+include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 include(joinpath(@__DIR__, "bsose_windows.jl")) # bsose_path, bsose_data_var
@@ -754,6 +755,17 @@ function main()
     println("\n  runs: ", join(("run$i = $r" for (i, r) in enumerate(RUNS)), ", "))
     report("B. $(Date(span[1])) to $(Date(span[2])) ($(length(sel_b)) profiles): B-SOSE 5-day (B5d), monthly (Bmon), runs' 30-day means",
            models, sel_b, P, g)
+    # scorecard (tools/score.jl): shelf (< first isobath), all seasons and sectors, SECTOR_LAYER; B-SOSE monthly alongside
+    let ps = [p for p in sel_b if P.region[p] == 1], lev = layer_levels(g, SLAYER...), labs = [m[1] for m in models]
+        nT, _, dT = agg(ps, P.T, [m[2] for m in models], lev, g.dr); nS, _, dS = agg(ps, P.S, [m[3] for m in models], lev, g.dr)
+        lay = @sprintf("%.0f-%.0fm", SLAYER...)
+        for (i, r) in enumerate(RUNS)
+            q = findfirst(==("run$i"), labs); b = findfirst(==("Bmon"), labs)
+            score(r, "3.1", "shelf_dT_$lay", nT > 0 ? dT[q] : NaN); score(r, "3.1", "shelf_dS_$lay", nS > 0 ? dS[q] : NaN)
+            b === nothing || (score(r, "3.1", "shelf_dT_$(lay)_BSOSE", nT > 0 ? dT[b] : NaN);
+                              score(r, "3.1", "shelf_dS_$(lay)_BSOSE", nS > 0 ? dS[b] : NaN))
+        end
+    end
     println()
     map_figure(P, g, sel_b)
     profile_figure(models, sel_b, P, g, join(RUNS, "_"))

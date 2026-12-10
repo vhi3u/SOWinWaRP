@@ -33,6 +33,7 @@
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
+include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 include(joinpath(@__DIR__, "mld.jl"))           # mld, MLD_DT
@@ -253,6 +254,12 @@ function main()
             n, nc, c = row(sel, (b5, bmon, runm))
             @printf("  %-8s %-6s | %9d %8.0f  | %s %s |  %s  %s |   %s  %s | %s  %s\n", band_name(b), SEASONS[s], n, nc,
                     fmt(c[1]), fmt(c[2]), fmt(c[3]), fr(c[4]), fmt(c[5]), fr(c[6]), fmt(c[7]), fr(c[8]))
+        end
+        for s in (1, 4)                                   # scorecard (tools/score.jl): DJF and SON, every band pooled
+            sel = [p for p in 1:np if season(month(P.time[p])) == s && span[1] < P.time[p] <= span[2]]
+            isempty(sel) && continue
+            _, _, c = row(sel, (b5, bmon, runm))
+            score(RUN, "4.1", "MLD_ratio_$(SEASONS[s])", c[8]); score(RUN, "4.1", "MLD_ratio_$(SEASONS[s])_BSOSE", c[6])
         end
     end
     println()

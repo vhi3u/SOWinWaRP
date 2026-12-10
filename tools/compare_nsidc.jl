@@ -49,6 +49,7 @@
 # ==============================================================================
 
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
+include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
 const RUN       = length(ARGS) > 0 ? ARGS[1] : error("usage: julia --project=. tools/compare_nsidc.jl RUN")
 const DIR       = get(ENV, "DIR", ".")
@@ -298,6 +299,14 @@ for (n, D) in sources[2:end]
     @printf("  %-8s area bias %+8.0f   IIEE %7.0f (over %6.0f, under %6.0f)\n", n, ab,
             mean(sum.(ii)), mean(first.(ii)), mean(last.(ii)))
 end
+# scorecard (tools/score.jl): extent bias against NSIDC by calendar month (mean over the years), and the mean IIEE
+for (mname, m) in (("Feb", 2), ("Sep", 9), ("Oct", 10), ("Nov", 11), ("Dec", 12))
+    ks = [k for k in months if k[2] == m]
+    score(RUN, "2.1", "extent_bias_pct_$mname", isempty(ks) ? NaN :
+          mean(100 * (extent(run_ℵ[k], compared) - extent(nsidc_ℵ[k], compared)) / extent(nsidc_ℵ[k], compared) for k in ks))
+end
+score(RUN, "2.2", "IIEE_mean", mean(sum(iiee(run_ℵ[k], nsidc_ℵ[k], compared)) for k in months))
+bsose_ℵ === nothing || score(RUN, "2.2", "IIEE_mean_BSOSE", mean(sum(iiee(bsose_ℵ[k], nsidc_ℵ[k], compared)) for k in months if haskey(bsose_ℵ, k)))
 
 # ── figures ─────────────────────────────────────────────────────────────────────────────────────
 style = Dict("NSIDC" => (color = :black, linestyle = :solid), "run" => (color = :firebrick, linestyle = :solid),

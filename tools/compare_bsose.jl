@@ -59,6 +59,7 @@ using NCDatasets, CairoMakie, Printf, Statistics, Dates
 include(joinpath(@__DIR__, "..", "src", "setup_bsose.jl"))
 include(joinpath(@__DIR__, "bsose_masks.jl"))   # bsose_depth
 include(joinpath(@__DIR__, "model_grid.jl"))    # file_levels, file_kbot, section_column
+include(joinpath(@__DIR__, "score.jl"))         # score: scorecard lines
 
 const RUN = length(ARGS) > 0 ? ARGS[1] : get(ENV, "RUN", "")
 isempty(RUN) && error("usage: julia --project=. tools/compare_bsose.jl RUN_NAME")
@@ -254,6 +255,8 @@ if !isempty(sect_months)
     py(D, ks) = per_year(sect_months, [bias(D[k]; ks) for k in sect_months])
     @printf("  %-8s | %s %s %8s | %s %s\n", "per year", cell(py(cΔT, UPPER), "%+8.3f"), cell(py(cΔT, DEEP), "%+8.3f"),
             "", cell(py(cΔS, UPPER), "%+8.4f"), cell(py(cΔS, DEEP), "%+8.4f"))
+    score(RUN, "1.7", "section_dT_per_yr_0-200m", py(cΔT, UPPER))
+    score(RUN, "1.7", "section_dT_per_yr_200m-floor", py(cΔT, DEEP))
 end
 println("\n  per year: (last 12 months - first 12) / their separation, so the seasonal cycle cancels (24+ months only).\n")
 
@@ -285,6 +288,10 @@ if !isempty(surf_months)
         end
     end
     println()
+    # scorecard (tools/score.jl): the time-mean surface error in the bands the roadmap tracks
+    for (row, v, band) in (("1.6", "T", (-70.0, -65.0)), ("1.6", "T", (-65.0, -60.0)), ("1.6", "S", (-60.0, -55.0)), ("1.6", "S", (-50.0, -45.0)))
+        score(RUN, row, "d$(v)_$(Int(-band[1]))-$(Int(-band[2]))S", wmean(TMEAN[v].all, band...))
+    end
 end
 
 # ── the Antarctic coast: where the surface ΔS sits ────────────────────────────────────────────
@@ -326,6 +333,8 @@ println("\n  The 15 coastal cells with the largest summer (Dec-Feb) ΔS, and the
 for (v, i, j) in ranked[1:min(15, end)]
     @printf("  %7.2fE %7.2fS | %+10.3f %+10.3f\n", λc[i], -φc[j], v, ΔS_all[i, j])
 end
+score(RUN, "3.2", "coast_dS", masked_mean(ΔS_all, coastal))
+score(RUN, "3.5", "coast_dS_max_cell", (v = filter(isfinite, ΔS_all[coastal]); isempty(v) ? NaN : maximum(v)))
 println()
 
 # Colour limits are fixed by default so that figures from different runs compare directly; "auto" restores

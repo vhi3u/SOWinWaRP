@@ -59,6 +59,7 @@
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
+include(joinpath(@__DIR__, "score.jl"))          # score: scorecard lines
 
 const RUN        = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("usage: julia --project=. tools/front_position.jl RUN_NAME")
@@ -383,6 +384,12 @@ function main()
         end
         @printf(" | %12.2f\n", nanmean([r.sr for r in set]) / nanmean([r.sb for r in set]))
     end
+    for q in 1:nf                                                        # scorecard (tools/score.jl)
+        score(RUN, "1.1", FRONTS[q][1] * "_vs_BSOSE", nanmean([r.r[q] - r.b[q] for r in rows]))
+        score(RUN, "1.1", FRONTS[q][1] * "_vs_CTOH", nanmean([r.r[q] - r.c[q] for r in rows]))
+        isempty(y2) || score(RUN, "1.1", FRONTS[q][1] * "_yr2_minus_yr1", nanmean([r.r[q] - r.b[q] for r in y2]) - nanmean([r.r[q] - r.b[q] for r in y1]))
+    end
+    score(RUN, "1.2", "deta_ratio", nanmean([r.sr for r in rows]) / nanmean([r.sb for r in rows]))
     println()
 
     # ── figure ─────────────────────────────────────────────────────────────────────────────────

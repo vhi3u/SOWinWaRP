@@ -27,6 +27,7 @@ ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "model_grid.jl"))      # file_levels
+include(joinpath(@__DIR__, "score.jl"))           # score: scorecard lines
 
 const RUNS = copy(ARGS)
 isempty(RUNS) && error("give one or more run names: julia --project=. tools/transport_timeseries.jl <RUN> [<RUN> ...]")
@@ -179,6 +180,22 @@ for r in runs
     end
 end
 println("  run (B-SOSE)")
+
+# scorecard (tools/score.jl), per run: run - B-SOSE, mean over windows (year 2 = windows after the first 365 days)
+qi(name) = findfirst(==(name), QNAMES)
+for r in runs
+    d(k, ns) = isempty(ns) ? NaN : mean(r.Q[n, k] - bsose_at(r.times[n], k) for n in ns)
+    all_n = eachindex(r.times); yr2 = [n for n in all_n if r.times[n] >= first(r.times) + Day(365)]
+    W, E, N = qi("total W"), qi("total E"), qi("north in")
+    if !any(isnothing, (W, E, N))
+        score(r.name, "0.2", "net_inflow_minus_BSOSE_Sv", mean((r.Q[n, W] - r.Q[n, E] + r.Q[n, N]) -
+              (bsose_at(r.times[n], W) - bsose_at(r.times[n], E) + bsose_at(r.times[n], N)) for n in all_n))
+        score(r.name, "1.4", "totalE_minus_BSOSE_Sv", d(E, all_n))
+        score(r.name, "1.4", "totalE_minus_BSOSE_Sv_yr2", d(E, yr2))
+    end
+    S = qi(@sprintf("slope@%.0fE", 120))
+    S === nothing || score(r.name, "3.3", "slope120E_minus_BSOSE_Sv", d(S, all_n))
+end
 
 colors = Makie.wong_colors()
 nq = length(QNAMES); ncol = 3; nrow = cld(nq, ncol)

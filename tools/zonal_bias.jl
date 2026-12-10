@@ -28,6 +28,7 @@ using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 include(joinpath(@__DIR__, "bsose_windows.jl"))  # bsose_records, bsose_window_mean, bsose_path, BSOSE_SOURCE
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
+include(joinpath(@__DIR__, "score.jl"))          # score: scorecard lines
 
 const RUN       = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("usage: julia --project=. tools/zonal_bias.jl RUN_NAME")
@@ -141,6 +142,11 @@ function main()
                 println()
             end
         end
+        # scorecard (tools/score.jl): 0-100 m bias in the relaxation band (boundary-made?) and 3-5° in (interior)
+        M = tmean(A, allq)
+        v = name == "ΔT" ? "T" : "S"
+        score(RUN, "0.3", "d$(v)_0-100m_band", dmean(layer(M, LAYERS[1]), DIST[1]))
+        score(RUN, "1.7", "d$(v)_100-500m_3-5deg_in", dmean(layer(M, LAYERS[2]), DIST[4]))
     end
     println()
 
