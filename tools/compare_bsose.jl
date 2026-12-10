@@ -19,6 +19,9 @@
 # WRITES (OUTDIR, default plots/):
 #     <RUN>_surface_bias_T.png, _S.png     one map per month, model - B-SOSE
 #     <RUN>_surface_bias_series.png        domain-mean bias and RMS difference, month by month
+#     <RUN>_surface_bias_mean.png          the TIME-MEAN maps (whole run, year 1, year 2) and the systematic share
+#                                          |time mean| / RMS over months: eddies and front meanders average out of
+#                                          the mean, so what is left there is a systematic error (2026-12-10)
 #     <RUN>_midlon_bias_T.png, _S.png      one latitude-depth panel per month, model - B-SOSE
 #     <RUN>_midlon_bias_series.png         section-mean bias and RMS, 0-200 m and 200 m-floor
 #     <RUN>_coastal_salinity_bias.png      surface ΔS south of 60S, whole run and Dec-Feb, coast outlined
@@ -254,6 +257,36 @@ if !isempty(sect_months)
 end
 println("\n  per year: (last 12 months - first 12) / their separation, so the seasonal cycle cancels (24+ months only).\n")
 
+# ── systematic or eddy noise? The time-mean map against the month-to-month spread ────────────────
+# Per cell: m = mean over months of Δ, r = sqrt(mean over months of Δ²). r² = m² + (variance over months), so m²/r² is
+# the share of the cell's mean-square error that is systematic (same sign every month); the rest is eddies, front
+# meanders and a seasonal cycle of the bias. By band: cos(lat)-weighted area means.
+in_year(k, y) = (t = DateTime(k[1], k[2], 15); start + Day(365 * (y - 1)) <= t < start + Day(365 * y))
+cellmean(D, ms) = isempty(ms) ? fill(NaN, Nx, Ny) : sum(D[k] for k in ms) ./ length(ms)
+cellrms(D, ms)  = isempty(ms) ? fill(NaN, Nx, Ny) : sqrt.(sum(abs2.(D[k]) for k in ms) ./ length(ms))
+const YEAR1 = filter(k -> in_year(k, 1), surf_months)
+const YEAR2 = filter(k -> in_year(k, 2), surf_months)
+const TMEAN = Dict(v => (all = cellmean(D, surf_months), y1 = cellmean(D, YEAR1), y2 = cellmean(D, YEAR2),
+                         rms = cellrms(D, surf_months)) for (v, D) in (("T", sΔT), ("S", sΔS)))
+if !isempty(surf_months)
+    println("  SURFACE, SYSTEMATIC OR NOISE: the time-mean map (", length(surf_months), " months) against the month-to-month RMS")
+    println("    mean      area mean of the time-mean Δ (signed)")
+    println("    |mean|    area RMS of the time-mean Δ map (a systematic error, either sign, that persists)")
+    println("    rms       area RMS of Δ over all months and cells")
+    println("    sys       |mean|² / rms²: the share of the error that is systematic; the rest is eddies, meanders, season")
+    for (v, fmt) in (("T", "%+8.3f"), ("S", "%+8.4f"))
+        tm = TMEAN[v]
+        @printf("\n  Δ%s   %-10s | %8s %8s %8s %6s | %8s %8s\n", v, "band", "mean", "|mean|", "rms", "sys", "yr1 mean", "yr2 mean")
+        for (lo, hi) in BANDS
+            mn = wmean(tm.all, lo, hi); am = sqrt(wmean(tm.all, lo, hi; f = abs2)); r = sqrt(wmean(tm.rms, lo, hi; f = abs2))
+            @printf("        %-10s | %s %s %s %6.2f | %s %s\n", "$(Int(-lo))-$(Int(-hi))S", cell(mn, fmt),
+                    cell(am, replace(fmt, "+" => "")), cell(r, replace(fmt, "+" => "")), am^2 / r^2,
+                    cell(wmean(tm.y1, lo, hi), fmt), cell(wmean(tm.y2, lo, hi), fmt))
+        end
+    end
+    println()
+end
+
 # ── the Antarctic coast: where the surface ΔS sits ────────────────────────────────────────────
 # Coastal cells: wet in both, south of COAST_SOUTH_OF, within COAST_CELLS cells (either axis) of the model's
 # land. Offshore: the rest of the wet cells south of COAST_SOUTH_OF.
@@ -384,6 +417,36 @@ xticks_for(ms) = (n = length(ms); s = max(1, cld(n, 12)); (collect(1:s:n), [labe
         row == 1 && axislegend(ax; position = :lt, framevisible = false)
     end
     f = joinpath(OUTDIR, "$(RUN)_surface_bias_series.png"); save(f, fig); @info "wrote $f"
+
+    # Time-mean maps: whole run, year 1, year 2, and the systematic share mean²/rms² (see the table)
+    cols = [("whole run ($(length(surf_months)) months)", :all)]
+    isempty(YEAR1) || push!(cols, ("year 1 ($(length(YEAR1)) months)", :y1))
+    isempty(YEAR2) || push!(cols, ("year 2 ($(length(YEAR2)) months)", :y2))
+    nc = length(cols)
+    fig = Figure(size = (330 * (nc + 1) + 160, 2 * 280 + 140))
+    Label(fig[0, 1:nc+2], "$RUN — surface, TIME-MEAN model − B-SOSE (eddies average out), and the systematic share",
+          fontsize = 18, font = :bold)
+    for (row, (var, unit, key, hot, cold)) in enumerate((("T", "°C", "T_LIM", "warm", "cold"), ("S", "g/kg", "S_LIM", "salty", "fresh")))
+        tm = TMEAN[var]
+        lim = colour_limit([getproperty(tm, c[2]) for c in cols], key) / 2      # time means are smaller than months
+        local hm
+        for (c, (name, f)) in enumerate(cols)
+            D = getproperty(tm, f)
+            ax = Axis(fig[row, c], title = "Δ$var, $name", titlesize = 12, subtitlesize = 10,
+                      xticklabelsvisible = row == 2, yticklabelsvisible = c == 1, xticklabelsize = 9, yticklabelsize = 9)
+            hm = heatmap!(ax, λc, φc, D, colormap = :balance, colorrange = (-lim, lim), nan_color = :gray80)
+            ext = mark_extremes!(ax, λc, φc, D, lim)
+            ext === nothing || (ax.subtitle = @sprintf("max %+.2f at %s", ext[1], latlon(ext[2], ext[3])))
+        end
+        Colorbar(fig[row, nc + 1], hm, label = "Δ$var ($unit); red: too $hot; ±$(round(lim, sigdigits = 2))")
+        share = tm.all .^ 2 ./ tm.rms .^ 2
+        ax = Axis(fig[row, nc + 2], title = "Δ$var systematic share: mean² / rms²", titlesize = 12,
+                  xticklabelsvisible = row == 2, yticklabelsvisible = false, xticklabelsize = 9)
+        hs = heatmap!(ax, λc, φc, share, colormap = :viridis, colorrange = (0, 1), nan_color = :gray80)
+        row == 2 && Colorbar(fig[1:2, nc + 3], hs, label = "1: the same error every month; 0: eddies/meanders/season")
+    end
+    Label(fig[3, 1:nc+3], "Colour limit for the means: half the monthly maps' limit. " * EXTREME_NOTE, fontsize = 11)
+    f = joinpath(OUTDIR, "$(RUN)_surface_bias_mean.png"); save(f, fig); @info "wrote $f"
 end
 
 # Section maps, one latitude-depth panel per month
