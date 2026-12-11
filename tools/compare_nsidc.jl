@@ -299,13 +299,18 @@ for (n, D) in sources[2:end]
     @printf("  %-8s area bias %+8.0f   IIEE %7.0f (over %6.0f, under %6.0f)\n", n, ab,
             mean(sum.(ii)), mean(first.(ii)), mean(last.(ii)))
 end
-# scorecard (tools/score.jl): extent bias against NSIDC by calendar month (mean over the years), and the mean IIEE
-for (mname, m) in (("Feb", 2), ("Sep", 9), ("Oct", 10), ("Nov", 11), ("Dec", 12))
-    ks = [k for k in months if k[2] == m]
-    score(RUN, "2.1", "extent_bias_pct_$mname", isempty(ks) ? NaN :
-          mean(100 * (extent(run_ℵ[k], compared) - extent(nsidc_ℵ[k], compared)) / extent(nsidc_ℵ[k], compared) for k in ks))
+# scorecard (tools/score.jl): extent bias against NSIDC by calendar month (mean over the years), and the mean IIEE.
+# REF too, over the RUN's months only, so run_diagnostics' control column covers the same period as the run.
+for (name, D) in ((RUN, run_ℵ), (REF, ref_ℵ))
+    D === nothing && continue
+    for (mname, m) in (("Feb", 2), ("Sep", 9), ("Oct", 10), ("Nov", 11), ("Dec", 12))
+        ks = [k for k in months if k[2] == m && haskey(D, k)]
+        score(name, "2.1", "extent_bias_pct_$mname", isempty(ks) ? NaN :
+              mean(100 * (extent(D[k], compared) - extent(nsidc_ℵ[k], compared)) / extent(nsidc_ℵ[k], compared) for k in ks))
+    end
+    ks = [k for k in months if haskey(D, k)]
+    score(name, "2.2", "IIEE_mean", isempty(ks) ? NaN : mean(sum(iiee(D[k], nsidc_ℵ[k], compared)) for k in ks))
 end
-score(RUN, "2.2", "IIEE_mean", mean(sum(iiee(run_ℵ[k], nsidc_ℵ[k], compared)) for k in months))
 bsose_ℵ === nothing || score(RUN, "2.2", "IIEE_mean_BSOSE", mean(sum(iiee(bsose_ℵ[k], nsidc_ℵ[k], compared)) for k in months if haskey(bsose_ℵ, k)))
 
 # ── figures ─────────────────────────────────────────────────────────────────────────────────────
