@@ -52,7 +52,7 @@ let file = joinpath(pkgdir(CSIPackage), "src", "SeaIceThermodynamics", "thermody
     new = "Cᵐ = ifelse(hiⁿ > zero(hiⁿ), one(hiⁿ) / (2 * hiⁿ), zero(hiⁿ))"
     n = count(old, kernel)
     n == 1 || error("$file: the melt line `$old` occurs $n times in _layered_thermodynamic_time_step! (expected 1)")
-    ex = Meta.parse(replace(kernel, old => new))
+    ex = Meta.parse(String(strip(replace(kernel, old => new))))   # strip: a trailing "\n" is an "extra token" to Meta.parse
     ex isa Expr && ex.head == :macrocall || error("$file: the regenerated kernel did not parse as one @kernel expression")
     nm = length(methods(CSIThermo._layered_thermodynamic_time_step!))
     Core.eval(CSIThermo, ex)
