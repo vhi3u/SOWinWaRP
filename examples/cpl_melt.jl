@@ -195,7 +195,7 @@ const SMOKE    = false      # true: 2 days, 6-hourly output
 # the sea ice at the open sides (boundary_ice_velocity below).
 # They are separate files so that no setting changes between submissions: a job reads its script when it starts.
 const RUN_NAME = SMOKE ? "cpl_melt_smoke" : "cpl_melt"   # short names: src/run_registry.jl
-const RUN_DIAGNOSTICS = true                   # after the run, queue tools/run_diagnostics.jl as a CPU job (src/submit_diagnostics.jl)
+const RUN_DIAGNOSTICS = true                   # after the run, queue the diagnostics and the movies as CPU jobs (src/submit_diagnostics.jl)
 const DIAG_CONTROL    = "cpl_turn17_ne6e6"     # the run the diagnostics compare against
 
 # The packages this run is for (tools/pin_upgrade.jl). Stop now, not two years from now, if the checkout has others.
