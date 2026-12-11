@@ -20,7 +20,7 @@ function submit_diagnostics(run_name, control; hours = 3, mem = "16G")
             dep = get(ENV, "SLURM_JOB_ID", "")
             run(isempty(dep) ? `sbatch slurm_$job.sh` : `sbatch --dependency=afterok:$dep slurm_$job.sh`)
         end
-        @info "diagnostics queued: job $job (CPU, $(hours) h, $mem) runs after this one; results in out/diag_$(run_name)/"
+        @info "diagnostics queued: job $job (CPU, $(hours) h, $mem) runs after this one; results in out/$(run_name)_diagnostics/, job log out/$job"
     catch e
         @warn "diagnostics not submitted ($(sprint(showerror, e))). Run them $byhand"
     end

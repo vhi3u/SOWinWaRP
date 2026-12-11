@@ -13,9 +13,12 @@
 # PRINTS one line per tool (ok / FAILED, minutes) and, for a failure, its last lines; then the SCORECARD: every
 # "SCORE <run> <row> <key> <value>" line the tools printed (tools/score.jl), the run's value against the control's and
 # the roadmap target, PASS / FAIL (or "info" for a reference number). The control's values come from the same tool
-# outputs where the tool ran both, else from out/diag_<CONTROL>/scores.tsv (written when the control's own
-# diagnostics ran). Each tool's full output is in out/diag_<RUN>/<tool>.log; figures land where the tool puts them.
+# outputs where the tool ran both, else from out/<CONTROL>_diagnostics/scores.tsv (written when the control's own
+# diagnostics ran). Each tool's full output is in out/<RUN>_diagnostics/<tool>.log (the queued job's own log is
+# out/diag_<RUN>); figures land where the tool puts them.
 # TARGETS below are the roadmap's (vault: Model Validation Roadmap.md); change them there and here together.
+
+using Printf
 
 length(ARGS) == 2 || error("usage: julia --project=. tools/run_diagnostics.jl <RUN> <CONTROL>")
 const RUN, CONTROL = ARGS
@@ -42,9 +45,9 @@ for r in (RUN, CONTROL)
     isfile(joinpath(ROOT, "$(r)_surface.nc")) || error("no $(r)_surface.nc in $ROOT: is $r finished, and its name right?")
 end
 
-const LOGDIR = joinpath(ROOT, "out", "diag_$RUN")
+const LOGDIR = joinpath(ROOT, "out", "$(RUN)_diagnostics")   # not out/diag_RUN: that is the diagnostics job's own log
 mkpath(LOGDIR)
-println("diagnostics: $RUN against $CONTROL; full output in out/diag_$RUN/")
+println("diagnostics: $RUN against $CONTROL; full output in out/$(RUN)_diagnostics/")
 
 results = Tuple{String, Bool, Float64}[]
 for (tool, args, env) in STEPS
@@ -116,7 +119,7 @@ open(joinpath(LOGDIR, "scores.tsv"), "w") do io
     for (row, key, v) in mine; println(io, row, '\t', key, '\t', v); end
 end
 ctrl = Dict(k => v for (_, k, v) in get(scores, CONTROL, Tuple{String, String, Float64}[]))
-let f = joinpath(ROOT, "out", "diag_$CONTROL", "scores.tsv")
+let f = joinpath(ROOT, "out", "$(CONTROL)_diagnostics", "scores.tsv")
     isfile(f) && for l in eachline(f)
         p = split(l, '\t'); length(p) == 3 && !haskey(ctrl, p[2]) && (ctrl[p[2]] = something(tryparse(Float64, p[3]), NaN))
     end
