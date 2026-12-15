@@ -84,15 +84,21 @@ end
 isempty(links) || println("  ", length(links), " short-name symlinks in the root to remove (",
                           join(basename.(links[1:min(3, end)]), ", "), length(links) > 3 ? ", ..." : "", ")")
 
-if MOVE
+"Move every planned file (a rename on the same filesystem) and drop the links; the number moved."
+function move_all(moves, links)
     n = 0
     for (folder, m) in moves, (from, to) in m
         mkpath(dirname(to))
-        mv(from, to)                # same filesystem: a rename, no copy
+        mv(from, to)
         n += 1
     end
     foreach(rm, links)
-    println("moved $n files into $(length(moves)) folders; removed $(length(links)) links")
+    return n
+end
+
+if MOVE
+    n_moved = move_all(moves, links)
+    println("moved $n_moved files into $(length(moves)) folders; removed $(length(links)) links")
 else
     println("nothing changed")
 end
