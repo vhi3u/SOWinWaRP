@@ -20,6 +20,8 @@
 #                                 B-SOSE's green                                               (VEL_LIM, default 0.10)
 #   <RUN>_ice_v_maps.png          monthly Δv, m/s (red: run more northward)                   (VEL_LIM)
 #   <RUN>_ice_u_maps.png          monthly Δu, m/s (red: run more eastward)                    (VEL_LIM)
+#   <RUN>_ice_extent_maps.png     monthly ice cover (monthly-mean concentration ≥ EDGE, 0.15): both, run only (red),
+#                                 B-SOSE only (blue); extents and the integrated ice-edge error in each title
 #   <RUN>_ice_seasons.png         the fields themselves, per season the run covers (JJA, SON, DJF, MAM): run h·ℵ,
 #                                 B-SOSE h·ℵ, run speed + arrows, B-SOSE speed + arrows (0 to SPEED_MAX, 0.30 m/s)
 # and, for all the runs given, in OUTDIR/ice_state/:
@@ -55,6 +57,7 @@ const ARROW_STEP = parse(Int, get(ENV, "ARROW_STEP", "10"))
 const ARROW_DEG  = parse(Float64, get(ENV, "ARROW_DEG", "1.5"))
 const ARROW_REF  = parse(Float64, get(ENV, "ARROW_REF", "0.2"))
 const MIN_ICED_FRACTION = 1 / 3
+const EDGE       = parse(Float64, get(ENV, "EDGE", "0.15"))      # concentration that counts as ice for the extent
 
 g(A) = Float64.(coalesce.(A, NaN))
 z(A) = replace(A, NaN => 0.0)
@@ -78,21 +81,24 @@ end
 "Monthly accumulators: volume per area summed over all records; u, v summed over the iced records."
 mutable struct Month
     V::Matrix{Float64}; u::Matrix{Float64}; v::Matrix{Float64}; niced::Matrix{Int}; n::Int
+    A::Matrix{Float64}; nA::Int                                    # concentration ℵ, summed over the records that have it
 end
-Month(Nx, Ny) = Month(zeros(Nx, Ny), zeros(Nx, Ny), zeros(Nx, Ny), zeros(Int, Nx, Ny), 0)
-function add!(m::Month, V, u, v)
+Month(Nx, Ny) = Month(zeros(Nx, Ny), zeros(Nx, Ny), zeros(Nx, Ny), zeros(Int, Nx, Ny), 0, zeros(Nx, Ny), 0)
+function add!(m::Month, V, u, v, A = nothing)
     iced = (V .> ICED) .& isfinite.(u) .& isfinite.(v)
+    A === nothing || (m.A .+= z(A); m.nA += 1)
     m.V .+= z(V)
     m.u .+= ifelse.(iced, u, 0.0); m.v .+= ifelse.(iced, v, 0.0)
     m.niced .+= iced; m.n += 1
 end
-"(h·ℵ, u, v) monthly means on `mask`; drift NaN where iced in under a third of the records."
+"(h·ℵ, u, v, ℵ) monthly means on `mask`; drift NaN where iced in under a third of the records; ℵ NaN without records."
 function means(m::Month, mask)
     V = ifelse.(mask, m.V ./ m.n, NaN)
     ok = mask .& (m.niced .>= max(1, ceil(Int, MIN_ICED_FRACTION * m.n)))
     u = ifelse.(ok, m.u ./ max.(m.niced, 1), NaN)
     v = ifelse.(ok, m.v ./ max.(m.niced, 1), NaN)
-    return (V = V, u = u, v = v)
+    A = m.nA > 0 ? ifelse.(mask, m.A ./ m.nA, NaN) : fill(NaN, size(V))
+    return (V = V, u = u, v = v, A = A)
 end
 
 # ── the runs ──────────────────────────────────────────────────────────────────────────────────
@@ -114,9 +120,9 @@ function read_run(name)
     for (n, t) in enumerate(ts)
         t == 0 && continue                                         # the initial condition
         k = ym_of(start + Millisecond(round(Int, 1000t)))
-        V = z(rd("h", n)) .* z(rd("ℵ", n))
+        ℵn = z(rd("ℵ", n)); V = z(rd("h", n)) .* ℵn
         u = centre(rd("u", n), Nx, 1); v = centre(rd("v", n), Ny, 2)
-        add!(get!(() -> Month(Nx, Ny), mon, k), V, u, v)
+        add!(get!(() -> Month(Nx, Ny), mon, k), V, u, v, ℵn)
     end
     close(ds)
     months = sort([k for (k, m) in mon if m.n >= MIN_DAYS])
@@ -166,14 +172,23 @@ for y in sort(unique(first.(all_months)))
     for t in toks
         DateTime.(F[t]["time"][:]) == stamps || error("B-SOSE $t $y holds different records from SIheff")
     end
+    fa = bfile("SIArea", "$(y)_5day")
+    FA = opens(fa) ? NCDataset(fa) : nothing
+    if FA === nothing
+        @warn "B-SOSE $y: no 5-day SIArea; no extent maps for that year"
+    elseif DateTime.(FA["time"][:]) != stamps
+        @warn "B-SOSE SIArea $y holds different records from SIheff; not used"; close(FA); FA = nothing
+    end
+    AA = FA === nothing ? nothing : pick(FA, ("SIarea", "SIArea", "SIAREA"))
     for (n, s) in enumerate(stamps)
         k = ym_of(s - Hour(60)); k in all_months || continue
         Hb = g(H[I, J, n]); Ub = g(U[I, J, n]); Vb = g(V[I, J, n])
         uc = 0.5 .* (Ub[ii, jj] .+ Ub[ii .+ 1, jj])                # XG: the cell's west face, then its east
         vc = 0.5 .* (Vb[ii, jj] .+ Vb[ii, jj .+ 1])                # YG: the cell's south face, then its north
-        add!(get!(() -> Month(Nx, Ny), bmon, k), z(Hb[ii, jj]), uc, vc)
+        Ab = AA === nothing ? nothing : z(g(AA[I, J, n])[ii, jj])
+        add!(get!(() -> Month(Nx, Ny), bmon, k), z(Hb[ii, jj]), uc, vc, Ab)
     end
-    foreach(close, values(F))
+    foreach(close, values(F)); FA === nothing || close(FA)
 end
 isempty(bmon) && error("no B-SOSE 5-day ice records for the runs' months in $BSOSE_DIR")
 
@@ -244,6 +259,40 @@ function monthly_maps(path, title, months, D, lim, unit, hot, cold; arrows = not
     save(path, fig); @info "wrote $path"
 end
 
+# ── ice cover against B-SOSE ───────────────────────────────────────────────────────────────────
+const CELL_KM2 = [6371.0^2 * deg2rad(λ[2] - λ[1]) * deg2rad(φ[2] - φ[1]) * cosd(φ[j]) for i in 1:Nx, j in 1:Ny]
+"extent, 10⁶ km²: the area of compared cells with monthly-mean ℵ ≥ EDGE"
+extent(A) = sum(CELL_KM2[MASK .& isfinite.(A) .& (A .>= EDGE)]; init = 0.0) / 1e6
+has_cover(F) = any(isfinite, F.A)
+const COVER = cgrad([RGBf(1, 1, 1), RGBf(0.72, 0.80, 0.90), RGBf(0.80, 0.15, 0.15), RGBf(0.15, 0.35, 0.80)], 4;
+                    categorical = true)
+
+function extent_maps(path, title, Rr)
+    ks = sort([k for k in keys(Rr) if has_cover(Rr[k]) && has_cover(B[k])])
+    isempty(ks) && (@warn "no month with both the run's ℵ and B-SOSE's SIarea: $path not written"; return)
+    nm = length(ks); ncol = min(nm, 6); nrow = cld(nm, ncol)
+    fig = Figure(size = (430ncol + 160, 300nrow + 150))
+    Label(fig[0, 1:ncol], title, fontsize = 18, font = :bold)
+    for (n, k) in enumerate(ks)
+        r, c = fldmod1(n, ncol)
+        ri = Rr[k].A .>= EDGE; bi = B[k].A .>= EDGE                      # NaN compares false: not ice
+        C = ifelse.(MASK, Float64.(ifelse.(ri .& bi, 1, ifelse.(ri, 2, ifelse.(bi, 3, 0)))), NaN)
+        er, eb = extent(Rr[k].A), extent(B[k].A)
+        iiee = sum(CELL_KM2[MASK .& (ri .⊻ bi)]; init = 0.0) / 1e6
+        sub_ = @sprintf("run %.2f, B-SOSE %.2f (%s), IIEE %.2f", er, eb,
+                        eb > 0 ? @sprintf("%+.0f %%", 100(er - eb) / eb) : "--", iiee)
+        ax = Axis(fig[r, c], title = label(k), subtitle = sub_, limits = (λ[1], λ[end], φ[1], φ[end]),
+                  xticklabelsvisible = r == nrow, yticklabelsvisible = c == 1)
+        heatmap!(ax, λ, φ, C, colormap = COVER, colorrange = (-0.5, 3.5), nan_color = :gray80)
+    end
+    Colorbar(fig[1:nrow, ncol + 1], colormap = COVER, limits = (-0.5, 3.5),
+             ticks = (0:3, ["open water", "both", "run only", "B-SOSE only"]))
+    Label(fig[nrow + 1, 1:ncol], @sprintf("Ice: monthly-mean concentration ≥ %.2f (run ℵ daily, B-SOSE SIarea 5-day). " *
+          "Extents and IIEE (the area where only one has ice) in 10⁶ km² over the cells wet in both; grey: land.", EDGE),
+          fontsize = 12)
+    save(path, fig); @info "wrote $path"
+end
+
 for (r, Rr) in zip(runs, R)
     months = sort(collect(keys(Rr))); isempty(months) && continue
     dir = joinpath(OUTDIR, r.name); mkpath(dir)
@@ -261,6 +310,7 @@ for (r, Rr) in zip(runs, R)
                  months, Δv, VEL_LIM, "m/s", "more northward", "more southward")
     monthly_maps(joinpath(dir, "$(r.name)_ice_u_maps.png"), "$(r.name) — sea-ice u (eastward), model − B-SOSE",
                  months, Δu, VEL_LIM, "m/s", "more eastward", "more westward")
+    extent_maps(joinpath(dir, "$(r.name)_ice_extent_maps.png"), "$(r.name) — sea-ice cover, run and B-SOSE", Rr)
 
     # the fields themselves, per season
     seas = [(s, [k for k in months if k[2] in ms]) for (s, ms) in SEASONS]
@@ -343,4 +393,12 @@ for (lo, hi) in BANDS
         push!(cells, fmt(bandmean(B[k].V, lo, hi)) * fmtv(bandmean(B[k].v, lo, hi)))
         println("  ", label(k), "  ", join(cells, " |"))
     end
+end
+
+# extent, 10⁶ km², over the cells wet in both
+println(@sprintf("\nextent (ℵ ≥ %.2f, 10⁶ km²): ", EDGE), join(["$(r.name)" for r in runs], " | "), " | B-SOSE")
+for k in bmonths
+    has_cover(B[k]) || continue
+    cells = [haskey(Rr, k) && has_cover(Rr[k]) ? @sprintf("%7.2f", extent(Rr[k].A)) : "     --" for Rr in R]
+    println("  ", label(k), "  ", join(cells, " |"), " |", @sprintf("%7.2f", extent(B[k].A)))
 end
