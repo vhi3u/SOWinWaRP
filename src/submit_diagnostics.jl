@@ -18,6 +18,7 @@ function submit_cpu_job(job, script, hours, mem, what)
             run(pipeline(`bash create_job.sh $job cpu $hours none $mem $script`; stdout = devnull))
             dep = get(ENV, "SLURM_JOB_ID", "")
             run(isempty(dep) ? `sbatch slurm_$job.sh` : `sbatch --dependency=afterok:$dep slurm_$job.sh`)
+            rm("slurm_$job.sh"; force = true)   # sbatch keeps its own copy; the root does not need this one
         end
         @info "$what queued: job $job (CPU, $(hours) h, $mem) runs after this one; job log out/$job"
     catch e
