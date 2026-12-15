@@ -287,8 +287,7 @@ function extent_maps(path, title, Rr)
     end
     Colorbar(fig[1:nrow, ncol + 1], colormap = COVER, limits = (-0.5, 3.5),
              ticks = (0:3, ["open water", "both", "run only", "B-SOSE only"]))
-    Label(fig[nrow + 1, 1:ncol], @sprintf("Ice: monthly-mean concentration ≥ %.2f (run ℵ daily, B-SOSE SIarea 5-day). " *
-          "Extents and IIEE (the area where only one has ice) in 10⁶ km² over the cells wet in both; grey: land.", EDGE),
+    Label(fig[nrow + 1, 1:ncol], @sprintf("Ice: monthly-mean concentration ≥ %.2f (run ℵ daily, B-SOSE SIarea 5-day). Extents and IIEE (the area where only one has ice) in 10⁶ km² over the cells wet in both; grey: land.", EDGE),
           fontsize = 12)
     save(path, fig); @info "wrote $path"
 end
