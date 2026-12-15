@@ -206,7 +206,7 @@ md(k) = DateTime(k[1], k[2], 15)
 mk = [k for k in months if haskey(MU, k)]
 tick = (datetime2unix.(md.(mk[1:2:end])), label.(mk[1:2:end]))
 for (l, L) in enumerate(LINES), (c, (name, E, M)) in enumerate((("u10", eu, MU), ("v10", ev, MV)))
-    ax = Axis(fig[l, c], title = "$(lname(L)) $name", ylabel = "m/s", xticks = tick, xticklabelrotation = π / 4)
+    local ax = Axis(fig[l, c], title = "$(lname(L)) $name", ylabel = "m/s", xticks = tick, xticklabelrotation = π / 4)
     hlines!(ax, 0, color = :gray70)
     e = [get(E, k, fill(NaN, length(LINES)))[l] for k in mk]
     x = [linemean(M[k], l) for k in mk]
