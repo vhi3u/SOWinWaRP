@@ -16,21 +16,21 @@
 #
 # WRITES, per run, in OUTDIR/<RUN>/ (default plots/<RUN>/):
 #   <RUN>_ice_thickness_maps.png  monthly Δ(h·ℵ), run − B-SOSE (red: run thicker), m          (H_LIM, default 0.5)
-#   <RUN>_ice_speed_maps.png      monthly Δ|u|, cm/s (red: run faster), run drift arrows black,
-#                                 B-SOSE's green                                               (SPEED_LIM, default 10)
-#   <RUN>_ice_v_maps.png          monthly Δv, cm/s (red: run more northward)                  (V_LIM, default 5)
-#   <RUN>_ice_u_maps.png          monthly Δu, cm/s (red: run more eastward)                   (V_LIM)
+#   <RUN>_ice_speed_maps.png      monthly Δ|u|, m/s (red: run faster), run drift arrows black,
+#                                 B-SOSE's green                                               (VEL_LIM, default 0.10)
+#   <RUN>_ice_v_maps.png          monthly Δv, m/s (red: run more northward)                   (VEL_LIM)
+#   <RUN>_ice_u_maps.png          monthly Δu, m/s (red: run more eastward)                    (VEL_LIM)
 #   <RUN>_ice_seasons.png         the fields themselves, per season the run covers (JJA, SON, DJF, MAM): run h·ℵ,
-#                                 B-SOSE h·ℵ, run speed + arrows, B-SOSE speed + arrows
+#                                 B-SOSE h·ℵ, run speed + arrows, B-SOSE speed + arrows (0 to SPEED_MAX, 0.30 m/s)
 # and, for all the runs given, in OUTDIR/ice_state/:
 #   ice_state_zonal_<runs>.png    zonal means against latitude per season: h·ℵ, u, v; runs in colour, B-SOSE black
 #                                 (B-SOSE over the first run's months of that season)
 #   ice_state_bands_<runs>.png    monthly band means (BANDS, default 70-65S, 65-60S, 60-55S): h·ℵ, u, v
-# and prints the band means as a table.
+# and prints the band means as a table. Every velocity, in the figures and the table, is in m/s.
 # Arrows are drawn every ARROW_STEP cells (default 10) in degrees, ARROW_DEG (default 1.5) per ARROW_REF m/s (0.2).
 #
 # ENV: DIR (run files, .), OUTDIR (plots), BSOSE_DIR (PACE data dir), ICED (0.01), MIN_DAYS (20),
-#      BANDS (-70,-65,-60,-55), H_LIM, SPEED_LIM, V_LIM, ARROW_STEP, ARROW_DEG, ARROW_REF
+#      BANDS (-70,-65,-60,-55), H_LIM, VEL_LIM, SPEED_MAX, ARROW_STEP, ARROW_DEG, ARROW_REF
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
@@ -49,8 +49,8 @@ const MIN_DAYS   = parse(Int, get(ENV, "MIN_DAYS", "20"))
 const BANDS      = (b = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55"), ','));
                     [(b[k], b[k+1]) for k in 1:length(b)-1])
 const H_LIM      = parse(Float64, get(ENV, "H_LIM", "0.5"))
-const SPEED_LIM  = parse(Float64, get(ENV, "SPEED_LIM", "10"))
-const V_LIM      = parse(Float64, get(ENV, "V_LIM", "5"))
+const VEL_LIM    = parse(Float64, get(ENV, "VEL_LIM", "0.10"))    # m/s, the colour limit of every velocity difference
+const SPEED_MAX  = parse(Float64, get(ENV, "SPEED_MAX", "0.30"))  # m/s, the top of the seasonal speed maps
 const ARROW_STEP = parse(Int, get(ENV, "ARROW_STEP", "10"))
 const ARROW_DEG  = parse(Float64, get(ENV, "ARROW_DEG", "1.5"))
 const ARROW_REF  = parse(Float64, get(ENV, "ARROW_REF", "0.2"))
@@ -249,18 +249,18 @@ for (r, Rr) in zip(runs, R)
     dir = joinpath(OUTDIR, r.name); mkpath(dir)
     ΔV = Dict(k => Rr[k].V .- B[k].V for k in months)
     sp(F) = hypot.(F.u, F.v)
-    Δs = Dict(k => 100 .* (sp(Rr[k]) .- sp(B[k])) for k in months)
-    Δu = Dict(k => 100 .* (Rr[k].u .- B[k].u) for k in months)
-    Δv = Dict(k => 100 .* (Rr[k].v .- B[k].v) for k in months)
+    Δs = Dict(k => sp(Rr[k]) .- sp(B[k]) for k in months)
+    Δu = Dict(k => Rr[k].u .- B[k].u for k in months)
+    Δv = Dict(k => Rr[k].v .- B[k].v for k in months)
     monthly_maps(joinpath(dir, "$(r.name)_ice_thickness_maps.png"), "$(r.name) — sea-ice h·ℵ, model − B-SOSE SIheff",
                  months, ΔV, H_LIM, "m", "thicker", "thinner")
     monthly_maps(joinpath(dir, "$(r.name)_ice_speed_maps.png"), "$(r.name) — sea-ice speed, model − B-SOSE",
-                 months, Δs, SPEED_LIM, "cm/s", "faster", "slower";
+                 months, Δs, VEL_LIM, "m/s", "faster", "slower";
                  arrows = ((Rr, :black), (B, RGBf(0.0, 0.6, 0.2))))
     monthly_maps(joinpath(dir, "$(r.name)_ice_v_maps.png"), "$(r.name) — sea-ice v (northward), model − B-SOSE",
-                 months, Δv, V_LIM, "cm/s", "more northward", "more southward")
+                 months, Δv, VEL_LIM, "m/s", "more northward", "more southward")
     monthly_maps(joinpath(dir, "$(r.name)_ice_u_maps.png"), "$(r.name) — sea-ice u (eastward), model − B-SOSE",
-                 months, Δu, V_LIM, "cm/s", "more eastward", "more westward")
+                 months, Δu, VEL_LIM, "m/s", "more eastward", "more westward")
 
     # the fields themselves, per season
     seas = [(s, [k for k in months if k[2] in ms]) for (s, ms) in SEASONS]
@@ -274,12 +274,12 @@ for (r, Rr) in zip(runs, R)
             ax = Axis(fig[row, col], title = "$s $who h·ℵ", limits = (λ[1], λ[end], φ[1], φ[end]))
             hmV = heatmap!(ax, λ, φ, F.V, colormap = :ice, colorrange = (0, 1.5), nan_color = :gray80)
             ax = Axis(fig[row, col + 2], title = "$s $who drift", limits = (λ[1], λ[end], φ[1], φ[end]))
-            hmS = heatmap!(ax, λ, φ, 100 .* hypot.(F.u, F.v), colormap = :viridis, colorrange = (0, 25), nan_color = :gray80)
+            hmS = heatmap!(ax, λ, φ, hypot.(F.u, F.v), colormap = :viridis, colorrange = (0, SPEED_MAX), nan_color = :gray80)
             draw_arrows!(ax, F, :white)
         end
     end
     Colorbar(fig[1:length(seas), 5], hmV, label = "h·ℵ (m)")
-    Colorbar(fig[1:length(seas), 6], hmS, label = "speed (cm/s)")
+    Colorbar(fig[1:length(seas), 6], hmS, label = "speed (m/s)")
     Label(fig[length(seas) + 1, 1:4], @sprintf("Months: those of the run in each season. Arrows %.1f° = %.2f m/s, every %d cells.",
                                                ARROW_DEG, ARROW_REF, ARROW_STEP), fontsize = 12)
     p = joinpath(dir, "$(r.name)_ice_seasons.png"); save(p, fig); @info "wrote $p"
@@ -289,7 +289,7 @@ end
 const COLOURS = Makie.wong_colors()
 dir = joinpath(OUTDIR, "ice_state"); mkpath(dir)
 tag = join(RUNS, "_")
-qty = (("h·ℵ (m)", F -> F.V, 1.0), ("u (cm/s)", F -> F.u, 100.0), ("v (cm/s)", F -> F.v, 100.0))
+qty = (("h·ℵ (m)", F -> F.V, 1.0), ("u (m/s)", F -> F.u, 1.0), ("v (m/s)", F -> F.v, 1.0))
 
 ref_months = sort(collect(keys(R[1])))
 seas = [(s, ms) for (s, ms) in SEASONS if any(k -> k[2] in ms, ref_months)]
@@ -332,14 +332,15 @@ p = joinpath(dir, "ice_state_bands_$(tag).png"); save(p, fig); @info "wrote $p"
 
 # ── table ──────────────────────────────────────────────────────────────────────────────────────
 fmt(x) = isfinite(x) ? @sprintf("%7.2f", x) : "     --"
+fmtv(x) = isfinite(x) ? @sprintf("%8.3f", x) : "      --"
 for (lo, hi) in BANDS
-    println(@sprintf("\n%.0f-%.0fS   h·ℵ (m), v (cm/s): ", -lo, -hi), join(["$(r.name)" for r in runs], " | "), " | B-SOSE")
+    println(@sprintf("\n%.0f-%.0fS   h·ℵ (m), v (m/s): ", -lo, -hi), join(["$(r.name)" for r in runs], " | "), " | B-SOSE")
     for k in bmonths
         cells = String[]
         for Rr in R
-            push!(cells, haskey(Rr, k) ? fmt(bandmean(Rr[k].V, lo, hi)) * fmt(100bandmean(Rr[k].v, lo, hi)) : "     --     --")
+            push!(cells, haskey(Rr, k) ? fmt(bandmean(Rr[k].V, lo, hi)) * fmtv(bandmean(Rr[k].v, lo, hi)) : "     --      --")
         end
-        push!(cells, fmt(bandmean(B[k].V, lo, hi)) * fmt(100bandmean(B[k].v, lo, hi)))
+        push!(cells, fmt(bandmean(B[k].V, lo, hi)) * fmtv(bandmean(B[k].v, lo, hi)))
         println("  ", label(k), "  ", join(cells, " |"))
     end
 end
