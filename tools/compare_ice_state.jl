@@ -15,7 +15,7 @@
 # centre (stamp - 2.5 days) falls in that month. Cells wet in both bathymetries only.
 #
 # WRITES, per run, in OUTDIR/<RUN>/ (default plots/<RUN>/):
-#   <RUN>_ice_thickness_maps.png  monthly Δ(h·ℵ), run − B-SOSE (red: run thicker), m          (H_LIM, default 0.5)
+#   <RUN>_ice_thickness_maps.png  monthly Δ(h·ℵ), run − B-SOSE (red: run thicker), m          (H_LIM, default 1.0)
 #   <RUN>_ice_speed_maps.png      monthly Δ|u|, m/s (red: run faster), run drift arrows black,
 #                                 B-SOSE's green                                               (VEL_LIM, default 0.10)
 #   <RUN>_ice_v_maps.png          monthly Δv, m/s (red: run more northward)                   (VEL_LIM)
@@ -48,7 +48,7 @@ const ICED       = parse(Float64, get(ENV, "ICED", "0.01"))
 const MIN_DAYS   = parse(Int, get(ENV, "MIN_DAYS", "20"))
 const BANDS      = (b = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55"), ','));
                     [(b[k], b[k+1]) for k in 1:length(b)-1])
-const H_LIM      = parse(Float64, get(ENV, "H_LIM", "0.5"))
+const H_LIM      = parse(Float64, get(ENV, "H_LIM", "1.0"))     # m; 0.25 to read the outer pack
 const VEL_LIM    = parse(Float64, get(ENV, "VEL_LIM", "0.10"))    # m/s, the colour limit of every velocity difference
 const SPEED_MAX  = parse(Float64, get(ENV, "SPEED_MAX", "0.30"))  # m/s, the top of the seasonal speed maps
 const ARROW_STEP = parse(Int, get(ENV, "ARROW_STEP", "10"))
