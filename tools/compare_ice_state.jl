@@ -39,7 +39,7 @@ ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
 const RUNS = isempty(ARGS) ? split(get(ENV, "RUN", "")) : ARGS
 isempty(RUNS) && error("give one or more run names: julia --project=. tools/compare_ice_state.jl <RUN> [RUN...]")
-include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))    # run_prefix: short names
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/, short names
 
 const DIR        = get(ENV, "DIR", ".")
 const OUTDIR     = get(ENV, "OUTDIR", "plots")
@@ -102,7 +102,7 @@ struct RunIce
 end
 
 function read_run(name)
-    path = joinpath(DIR, "$(run_prefix(name))_sea_ice.nc")
+    path = run_file(name, "sea_ice"; dir = DIR)
     isfile(path) || error("$path not found; set DIR to the run directory")
     ds = NCDataset(path)
     λ = g(ds["λ_caa"][:]); φ = g(ds["φ_aca"][:]); Nx, Ny = length(λ), length(φ)

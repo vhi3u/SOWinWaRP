@@ -64,6 +64,7 @@
 #   and WW_INVERSION, WW_TMAX, WW_ZMAX, WW_SEARCH, MLD_DT from tools/winter_water.jl
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
 include(joinpath(@__DIR__, "mld.jl"))
@@ -163,7 +164,7 @@ end
 
 # ── the model: geometry and the 30-day-mean records ───────────────────────────────────────────
 const M = isempty(MODEL_RUN) ? nothing : let
-    path = joinpath(MODEL_DIR, "$(MODEL_RUN)_eke.nc")
+    path = run_file(MODEL_RUN, "eke"; dir = MODEL_DIR)
     isfile(path) || error("$path not found: the 30-day-mean full-depth output is what this compares")
     ds = Dataset(path)
     lv = file_levels(ds)
@@ -276,7 +277,7 @@ end
 # ── run ───────────────────────────────────────────────────────────────────────────────────────
 # Only the summaries are kept for every month; the full fields only for the months mapped, which
 # is what keeps CIRCUMPOLAR inside a login node's memory.
-const SECT_FILE = isempty(MODEL_RUN) ? "" : joinpath(MODEL_DIR, "$(MODEL_RUN)_midlon.nc")
+const SECT_FILE = isempty(MODEL_RUN) ? "" : run_file(MODEL_RUN, "midlon"; dir = MODEL_DIR)
 const MID = (M === nothing || !isfile(SECT_FILE)) ? 0 : section_column(SECT_FILE, length(M.lon))
 const BSECT_I = MID == 0 ? 0 : argmin(abs.(B.lon .- M.lon[MID]))
 

@@ -46,6 +46,7 @@
 #      SALT_H (m, default 50), DSI (ocean minus ice salinity, g/kg, default 30).
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"   # safe on a run that is still writing
@@ -61,8 +62,8 @@ SEASON    = parse.(Int, split(get(ENV, "SEASON", "3,4,5,6,7,8,9,10"), ','))
 SALT_H    = parse(Float64, get(ENV, "SALT_H", "50"))
 DSI       = parse(Float64, get(ENV, "DSI", "30"))
 
-ice_path  = joinpath(DIR, "$(RUN)_sea_ice.nc")
-flux_path = joinpath(DIR, "$(RUN)_sea_ice_fluxes.nc")
+ice_path  = run_file(RUN, "sea_ice"; dir = DIR)
+flux_path = run_file(RUN, "sea_ice_fluxes"; dir = DIR)
 isfile(ice_path)  || error("$ice_path not found; set DIR to the run directory")
 isfile(flux_path) || error("$flux_path not found: this run predates the sea ice flux output (re-run it with the current script)")
 

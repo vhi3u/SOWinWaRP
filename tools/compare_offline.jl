@@ -47,6 +47,7 @@
 #                                           month is so far off that it whites out the rest)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Oceananigans, Oceananigans.Units, Oceananigans.Grids
 using NumericalEarth, NumericalEarth.ECCO
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
@@ -77,8 +78,8 @@ outname(base) = isempty(TAG) ? base : replace(base, ".png" => "_$(TAG).png")
 mkpath(OUTDIR)
 
 # ── which arms are on disk, and how far each one got ──────────────────────────────────────────
-surface_path(r) = joinpath(DIR, "$(r)_surface.nc")
-section_path(r) = joinpath(DIR, "$(r)_midlon.nc")
+surface_path(r) = run_file(r, "surface"; dir = DIR)
+section_path(r) = run_file(r, "midlon"; dir = DIR)
 
 function record_count(path)
     isfile(path) || return 0

@@ -32,6 +32,7 @@
 #      (plots), BANDS (-70,-65,-60,-55,-50,-45), YEARS (2013:2021), ZMAX (1000 m, B-SOSE levels searched), MLD_DT
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
@@ -209,7 +210,7 @@ function main()
     b5, runm = fill(NaN, np), fill(NaN, np)
     span = (DateTime(0), DateTime(0))
     if have_run
-        eke = NCDataset(joinpath(DIR, "$(RUN)_eke.nc"))
+        eke = NCDataset(run_file(RUN, "eke"; dir = DIR))
         λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])
         zc, zf, _ = file_levels(eke); kbot = file_kbot(eke, zc, zf)[1]; Nz = length(zc)
         start = DateTime(string(eke.attrib["start_date"]))

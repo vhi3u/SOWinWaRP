@@ -67,6 +67,7 @@
 #      MLD_REF (10), MLD_DSIGMA (0.03), DSI (30)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 using SeawaterPolynomials: thermal_sensitivity, haline_sensitivity
 import SeawaterPolynomials
@@ -137,7 +138,7 @@ label(d) = Dates.format(d, "yyyy-mm-dd")
 
 function main()
     # ── the run: grid, levels, 30-day T and S windows ─────────────────────────────────────────
-    eke_path, ice_path = joinpath(DIR, "$(RUN)_eke.nc"), joinpath(DIR, "$(RUN)_sea_ice.nc")
+    eke_path, ice_path = run_file(RUN, "eke"; dir = DIR), run_file(RUN, "sea_ice"; dir = DIR)
     isfile(eke_path) || error("$eke_path not found; set DIR to the run directory")
     isfile(ice_path) || error("$ice_path not found; set DIR to the run directory")
 

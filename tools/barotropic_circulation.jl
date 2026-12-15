@@ -25,6 +25,7 @@
 #      ISOBATHS (1000,3000), CLIM (Sv, the ψ colour limit; default from B-SOSE), DCLIM (the difference's)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_path, bsose_records, bsose_weights, bsose_window_mean
@@ -64,7 +65,7 @@ streamfunction(U, dy) = -cumsum(U .* reshape(dy, 1, :), dims = 2) ./ Sv
 # ── the runs ─────────────────────────────────────────────────────────────────────────────────────
 "A run's grid, bathymetry and 30-day windows (start, end) from its _eke.nc."
 function run_meta(run)
-    path = joinpath(DIR, "$(run)_eke.nc")
+    path = run_file(run, "eke"; dir = DIR)
     isfile(path) || error("$path not found (set DIR to the run directory)")
     NCDataset(path) do eke
         λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])
@@ -72,7 +73,7 @@ function run_meta(run)
         zc, zf, _ = lv
         size(eke["u"], 3) == length(zc) || error("$path holds $(size(eke["u"], 3)) levels of u, not the full $(length(zc))")
         hb = haskey(eke, "bottom_height") ? fill0(eke["bottom_height"][:, :]) :
-             NCDataset(d -> fill0(d["bottom_height"][:, :]), joinpath(DIR, "$(run)_surface.nc"))
+             NCDataset(d -> fill0(d["bottom_height"][:, :]), run_file(run, "surface"; dir = DIR))
         start = DateTime(string(eke.attrib["start_date"]))
         window = haskey(eke.attrib, "averaging_window_seconds") ? Float64(eke.attrib["averaging_window_seconds"]) : 30 * 86400.0
         tend = f64(eke["time"][:])

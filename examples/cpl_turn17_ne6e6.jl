@@ -204,6 +204,8 @@ ARCH isa GPU && !CUDA.functional() && error("CUDA is not functional on this node
 @info "$RUN_NAME: $start_date to $end_date"
 include(joinpath(@__DIR__, "..", "src", "run_name_guard.jl"))
 guard_run_name(RUN_NAME)   # stop if another job is writing this run's files
+include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))
+const RUN_OUTPUT = mkpath(run_dir(RUN_NAME))   # output/<RUN_NAME>/: every NetCDF file this run writes
 
 # ## Grid
 #
@@ -991,13 +993,13 @@ output_metadata = Dict("run_name" => RUN_NAME, "start_date" => string(start_date
                 "vertical_coordinate" => "static z, B-SOSE i156's 52 levels")
 
 ocean.output_writers[:surface] = NetCDFWriter(child, (; u, v, T, S);
-                                              filename = "$(RUN_NAME)_surface.nc",
+                                              filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_surface.nc"),
                                               schedule = TimeInterval(output_interval),
                                               indices = (:, :, Nz),
                                               global_attributes = output_metadata, overwrite_files = true)
 
 ocean.output_writers[:mid_lon] = NetCDFWriter(child, (; u, v, T, S);
-                                              filename = "$(RUN_NAME)_midlon.nc",
+                                              filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_midlon.nc"),
                                               schedule = TimeInterval(output_interval),
                                               indices = (div(Nx, 2), :, :),
                                               global_attributes = output_metadata, overwrite_files = true)
@@ -1010,7 +1012,7 @@ ocean.output_writers[:mid_lon] = NetCDFWriter(child, (; u, v, T, S);
 @inline surface_displacement(i, j, k, grid, η) = @inbounds η[i, j, grid.Nz + 1]
 η_surface = Field(KernelFunctionOperation{Center, Center, Nothing}(surface_displacement, child.grid, child.free_surface.displacement.data))
 ocean.output_writers[:free_surface] = NetCDFWriter(child, (; η = η_surface);
-                                                   filename = "$(RUN_NAME)_free_surface.nc",
+                                                   filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_free_surface.nc"),
                                                    schedule = TimeInterval(output_interval),
                                                    global_attributes = output_metadata, overwrite_files = true)
 
@@ -1019,7 +1021,7 @@ surface_fluxes = (; heat_flux = fluxes.T, ice_salt_flux = fluxes.S, freshwater_f
                     shortwave = coupled_model.radiation.interface_fluxes.ocean.downwelling_shortwave)
 ocean.output_writers[:surface_fluxes] =
     NetCDFWriter(child, surface_fluxes;
-                 filename = "$(RUN_NAME)_surface_fluxes.nc",
+                 filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_surface_fluxes.nc"),
                  schedule = AveragedTimeInterval(output_interval, window = output_interval),
                  global_attributes = merge(output_metadata, Dict(
                      "flux_convention" => "kinematic, positive OUT of the ocean, except freshwater_flux (+ into the ocean) and shortwave (W/m2, negative down)",
@@ -1054,7 +1056,7 @@ sea_ice_fluxes = (; top_heat = ice_top.heat,
                     snowfall = ice_top.snowfall)
 ocean.output_writers[:sea_ice_fluxes] =
     NetCDFWriter(child, sea_ice_fluxes;
-                 filename = "$(RUN_NAME)_sea_ice_fluxes.nc",
+                 filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_sea_ice_fluxes.nc"),
                  schedule = AveragedTimeInterval(output_interval, window = output_interval),
                  global_attributes = merge(output_metadata, Dict(
                      "flux_convention" => "heat W/m2 positive UPWARD; top_heat, interface_heat x concentration, frazil_heat and mass tendencies per cell area; turbulent and radiative parts per ice area",
@@ -1065,7 +1067,7 @@ ocean.output_writers[:sea_ice_fluxes] =
 u_cc = @at (Center, Center, Center) u
 v_cc = @at (Center, Center, Center) v
 ocean.output_writers[:eke] = NetCDFWriter(child, (; u = u_cc, v = v_cc, T, S, uu = u_cc^2, vv = v_cc^2);
-                                          filename = "$(RUN_NAME)_eke.nc",
+                                          filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_eke.nc"),
                                           schedule = AveragedTimeInterval(30days, window = 30days, stride = 1),
                                           indices = (:, :, :),
                                           global_attributes = merge(output_metadata, Dict(
@@ -1080,7 +1082,7 @@ sea_ice.output_writers[:sea_ice] = NetCDFWriter(sea_ice.model,
                                                          ℵ = sea_ice.model.ice_concentration,
                                                          hs = sea_ice.model.snow_thickness),
                                                       sea_ice.model.velocities);
-                                                filename = "$(RUN_NAME)_sea_ice.nc",
+                                                filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_sea_ice.nc"),
                                                 schedule = TimeInterval(output_interval),
                                                 global_attributes = output_metadata, overwrite_files = true)
 
@@ -1091,7 +1093,7 @@ for (name, depth) in ((:z105, 105.0), (:z200, 200.0))
     k = argmin(abs.(z_centres .+ depth))
     abs(z_centres[k] + depth) < 0.01 || error("no level centred at $(depth) m (nearest: $(-z_centres[k]) m)")
     ocean.output_writers[name] = NetCDFWriter(child, (; u, v, T, S);
-                                              filename = "$(RUN_NAME)_$(name).nc",
+                                              filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_$(name).nc"),
                                               schedule = TimeInterval(output_interval),
                                               indices = (:, :, k),
                                               global_attributes = merge(output_metadata, Dict(
@@ -1104,5 +1106,5 @@ end
 
 # ## Run (no checkpoints)
 
-@info "output: $(RUN_NAME)_{surface,midlon,free_surface,surface_fluxes,eke,sea_ice,sea_ice_fluxes,z105,z200}.nc in $(pwd())"
+@info "output: $(RUN_NAME)_{surface,midlon,free_surface,surface_fluxes,eke,sea_ice,sea_ice_fluxes,z105,z200}.nc in $(abspath(RUN_OUTPUT))"
 run!(simulation)

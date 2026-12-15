@@ -24,6 +24,7 @@
 #      B-SOSE record (~150 MB at full width) at a time.
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 include(joinpath(@__DIR__, "bsose_windows.jl"))  # bsose_records, bsose_window_mean, bsose_path, BSOSE_SOURCE
@@ -46,7 +47,7 @@ const DIST     = ((0.0, BAND_DEG), (BAND_DEG, 1.5), (1.5, 3.0), (3.0, 5.0), (5.0
 f64(A) = Float64.(coalesce.(A, NaN))
 
 function main()
-    path = joinpath(DIR, "$(RUN)_eke.nc")
+    path = run_file(RUN, "eke"; dir = DIR)
     isfile(path) || error("no $path")
     eke = NCDataset(path)
     λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])

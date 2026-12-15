@@ -32,6 +32,7 @@
 #         julia --project=. tools/plot_sea_ice.jl 2Y_nested_seaice_fix5_flux
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 RUN    = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
@@ -41,7 +42,7 @@ OUTDIR = get(ENV, "OUTDIR", "plots")
 JUMP   = parse(Float64, get(ENV, "JUMP", "5"))
 const ICE_MAX_VOLUME = 50   # MUST MATCH examples/sowinwarp_nested.jl
 
-path = joinpath(DIR, "$(RUN)_sea_ice.nc")
+path = run_file(RUN, "sea_ice"; dir = DIR)
 isfile(path) || error("$path not found; set DIR to the run directory")
 
 g(A) = Float64.(coalesce.(A, NaN))

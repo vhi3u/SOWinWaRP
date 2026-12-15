@@ -38,6 +38,7 @@
 #     COAST_CELLS, COAST_SOUTH_OF, TRIM   default 2, -60, 0.67
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NumericalEarth
 using NumericalEarth.DataWrangling: BoundingBox, Metadatum, metadata_path
 using NumericalEarth.DataWrangling.GLORYS: GLORYSMonthly
@@ -61,8 +62,8 @@ mkpath(OUTDIR); mkpath(GLORYS_DIR)
 
 f64(A) = Float64.(coalesce.(A, NaN))
 
-const SURF = joinpath(DIR, "$(RUN)_surface.nc")
-const ICE  = joinpath(DIR, "$(RUN)_sea_ice.nc")
+const SURF = run_file(RUN, "surface"; dir = DIR)
+const ICE  = run_file(RUN, "sea_ice"; dir = DIR)
 for f in (SURF, ICE)
     isfile(f) || error("no $f (set DIR)")
 end

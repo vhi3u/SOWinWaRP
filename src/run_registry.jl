@@ -9,9 +9,10 @@
 #   flx   the ocean-only run under B-SOSE's own surface fluxes, ice load removed (was bsose_ggl_hj_pr207_bsoseflux_iceload)
 #   qfb   flx with the SST feedback on the heat flux (was ..._bsoseflux_iceload_qfb)
 #
-# A new run takes its short name as RUN_NAME and writes <short>_surface.nc etc. directly. Runs that already have
-# output keep their long files; tools/link_short_names.jl makes <short>_*.nc symlinks to them, so every tool accepts
-# the short name. Nothing is renamed. Add a line here for each new run (short == long for runs named this way).
+# A new run takes its short name as RUN_NAME and writes output/<short>/<short>_surface.nc etc. directly. Runs that
+# already have output keep their long files, in output/<short>/ (tools/tidy_outputs.jl moves them there); run_file
+# below takes either name, so every tool accepts the short one. Nothing is renamed. Add a line here for each new run
+# (short == long for runs named this way).
 #
 #     include("src/run_registry.jl")
 
@@ -69,3 +70,35 @@ end
 
 "The output prefix for `name`: the long name of a registered short name, else `name` itself."
 run_prefix(name) = (i = findfirst(r -> r.short == name, RUN_REGISTRY); isnothing(i) ? name : RUN_REGISTRY[i].long)
+
+"The short name for `name`: the short name of a registered long name, else `name` itself."
+run_short(name) = (i = findfirst(r -> r.long == name, RUN_REGISTRY); isnothing(i) ? name : RUN_REGISTRY[i].short)
+
+# Where run output lives (2026-12-15): one folder per run, named by its short name, under output/:
+#
+#     output/cpl_noslip/cpl_noslip_surface.nc
+#     output/cpl/bsose_ggl_hj_pr207_icein_mitbulk_mar_iceobc2_ibobc_iceload_surface.nc   (old runs keep their long files)
+#
+# Run scripts write into run_dir(RUN_NAME); tools find a file with run_file(run, "surface"), which takes a short or a
+# long name and also looks where files used to be (the repo root, or DIR), so a run not yet moved by
+# tools/tidy_outputs.jl, or one still running from an older script, is still found.
+const RUN_OUTPUT_ROOT = "output"
+
+"The folder holding run `name`'s files under `root`: output/<short name>/."
+run_dir(name; root = ".") = joinpath(root, RUN_OUTPUT_ROOT, run_short(name))
+
+"""
+    run_file(name, kind; dir = ".")
+
+The path of run `name`'s `<prefix>_<kind>.nc` (kind "surface", "eke", "sea_ice", ...), `name` short or long. Looks in
+`dir`/output/<short>/, then in `dir` itself (old layout, or DIR pointed at a run folder). A file found nowhere gets
+its output/ path, so a missing-file message names the place it should be.
+"""
+function run_file(name, kind; dir = ".")
+    prefix = run_prefix(name)
+    candidates = (joinpath(run_dir(name; root = dir), "$(prefix)_$(kind).nc"),
+                  joinpath(dir, "$(prefix)_$(kind).nc"),
+                  joinpath(dir, "$(name)_$(kind).nc"))
+    i = findfirst(isfile, candidates)
+    return isnothing(i) ? first(candidates) : candidates[i]
+end

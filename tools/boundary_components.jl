@@ -33,6 +33,7 @@
 #                   on 2026-10-25 when the signal was the west wall's v at (i=1, j~130).
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf, Statistics
 
 const RUN    = get(ENV, "RUN_NAME", length(ARGS) > 0 ? ARGS[1] : "20D_bsose_v1")
@@ -41,7 +42,7 @@ const OUTDIR = get(ENV, "OUTDIR", joinpath(@__DIR__, "boundary_maps"))
 const TRIM   = parse(Int, get(ENV, "TRIM_CORNERS", "0"))
 mkpath(OUTDIR)
 
-sf = joinpath(DIR, "$(RUN)_surface.nc")
+sf = run_file(RUN, "surface"; dir = DIR)
 isfile(sf) || error("no surface file at $sf")
 ds = Dataset(sf)
 

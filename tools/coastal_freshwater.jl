@@ -78,6 +78,7 @@
 # sensitivity; plotted in OUTDIR/coastal_freshwater_hotspots.png.
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 const LON = (90.0, 150.0)
@@ -398,7 +399,7 @@ end
 # ── the model's own coastal bias, in the same bins ───────────────────────────────────────────
 model = nothing
 if !isempty(MODEL_RUN)
-    mpath = joinpath(MODEL_DIR, "$(MODEL_RUN)_surface.nc")
+    mpath = run_file(MODEL_RUN, "surface"; dir = MODEL_DIR)
     isfile(mpath) || error("$mpath not found; set DIR")
     ds = NCDataset(mpath)
     λM, φM = g(ds["λ_caa"][:]), g(ds["φ_aca"][:])

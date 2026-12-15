@@ -36,6 +36,7 @@
 #      REF_BOT (300), SIDE_DEG (1.0), RHO0 (1027), EKMAN_SECTORS (none)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
@@ -75,7 +76,7 @@ pick(d, names) = d[first(k for k in names if haskey(d, k))]
 
 function main()
     # ── the run: grid, levels, months ───────────────────────────────────────────────────────────
-    ice_path, eke_path = joinpath(DIR, "$(RUN)_sea_ice.nc"), joinpath(DIR, "$(RUN)_eke.nc")
+    ice_path, eke_path = run_file(RUN, "sea_ice"; dir = DIR), run_file(RUN, "eke"; dir = DIR)
     isfile(eke_path) || error("no $eke_path")
     # An ocean-only run writes no _sea_ice.nc: its grid comes from _eke.nc and its columns are classed by B-SOSE's
     # SIArea alone (B-SOSE's stress is what such a run applies under ice)

@@ -23,6 +23,7 @@
 # Reads <ERA5_DIR>/mean_sea_level_pressure_<YYYY>_*.nc (tools/download_era5_ncar.jl: msl, Pa, hourly).
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics
 
 const RUN        = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
@@ -58,7 +59,7 @@ demean(H) = H .- nanmean(H)
 
 function main()
     # ── the run's daily η to calendar months (the t = 0 snapshot left out) ───────────────────────
-    path = joinpath(DIR, "$(RUN)_free_surface.nc")
+    path = run_file(RUN, "free_surface"; dir = DIR)
     isfile(path) || error("no $path")
     fs = NCDataset(path)
     λ, φ = f64(fs["λ_caa"][:]), f64(fs["φ_aca"][:])

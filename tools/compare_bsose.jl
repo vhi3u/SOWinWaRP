@@ -52,6 +52,7 @@
 #     COAST_S_LIM  colour limit of the coastal map, g/kg           (default 0.5; "auto" as above)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Oceananigans, Oceananigans.Units, Oceananigans.Grids
 using NumericalEarth
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
@@ -70,9 +71,9 @@ const CHUNK    = parse(Int, get(ENV, "CHUNK", "6"))
 const ZMAX     = (s = get(ENV, "MIDLON_ZMAX", "1000"); s == "full" ? Inf : parse(Float64, s))
 mkpath(OUTDIR)
 
-const SURF = joinpath(DIR, "$(RUN)_surface.nc")
-const SECT = joinpath(DIR, "$(RUN)_midlon.nc")
-const EKE  = joinpath(DIR, "$(RUN)_eke.nc")
+const SURF = run_file(RUN, "surface"; dir = DIR)
+const SECT = run_file(RUN, "midlon"; dir = DIR)
+const EKE  = run_file(RUN, "eke"; dir = DIR)
 isfile(SURF) || error("no $SURF")
 HAVE_SECT = isfile(SECT)
 HAVE_SECT || @warn "no $SECT: surface comparison only"

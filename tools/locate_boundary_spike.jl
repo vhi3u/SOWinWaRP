@@ -22,6 +22,7 @@
 #     DIR        where the .nc files are (the working directory)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Printf, Statistics
 
 const RUN  = get(ENV, "RUN_NAME", length(ARGS) > 0 ? ARGS[1] : "20D_glorys_pinned")
@@ -92,7 +93,7 @@ function report_slab(A, lon, lat, label)
 end
 
 # ------------------------------------------------------------------ free surface
-fs_path = joinpath(DIR, "$(RUN)_free_surface.nc")
+fs_path = run_file(RUN, "free_surface"; dir = DIR)
 if isfile(fs_path)
     hdr("Free surface: $(basename(fs_path))")
     ds = Dataset(fs_path)
@@ -109,7 +110,7 @@ else
 end
 
 # ------------------------------------------------------------------ surface velocities
-sf_path = joinpath(DIR, "$(RUN)_surface.nc")
+sf_path = run_file(RUN, "surface"; dir = DIR)
 if isfile(sf_path)
     hdr("Surface fields: $(basename(sf_path))  (top level only -- a deeper max will not appear here)")
     ds = Dataset(sf_path)

@@ -34,6 +34,7 @@
 #      COASTAL (coastal_freshwater_hj.nc; "" for none), REACH (6)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -59,7 +60,7 @@ ym_of(d) = (year(d), month(d))
 cm_month(x, ym) = x * daysinmonth(Date(ym...)) * 86400 / 10      # kg m⁻² s⁻¹ -> cm of fresh water per month
 
 # ── the run ──────────────────────────────────────────────────────────────────────────────────
-sf_path, si_path, ice_path = (joinpath(DIR, "$(RUN)_$(s).nc") for s in ("surface_fluxes", "sea_ice_fluxes", "sea_ice"))
+sf_path, si_path, ice_path = (run_file(RUN, s; dir = DIR) for s in ("surface_fluxes", "sea_ice_fluxes", "sea_ice"))
 for p in (sf_path, si_path, ice_path)
     isfile(p) || error("$p not found; set DIR to the run directory")
 end

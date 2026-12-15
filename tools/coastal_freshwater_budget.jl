@@ -48,6 +48,7 @@
 #     TRIM                         degrees left out at the open west, east and north sides (default 0.67)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NumericalEarth
 using NumericalEarth.DataWrangling: BoundingBox, Metadatum, metadata_path, dataset_variable_name
 using NumericalEarth.DataWrangling.GLORYS: GLORYSMonthly
@@ -70,9 +71,9 @@ mkpath(OUTDIR); mkpath(GLORYS_DIR)
 
 f64(A) = Float64.(coalesce.(A, NaN))
 
-const SURF = joinpath(DIR, "$(RUN)_surface.nc")
-const EKE  = joinpath(DIR, "$(RUN)_eke.nc")
-const FLUX = joinpath(DIR, "$(RUN)_surface_fluxes.nc")
+const SURF = run_file(RUN, "surface"; dir = DIR)
+const EKE  = run_file(RUN, "eke"; dir = DIR)
+const FLUX = run_file(RUN, "surface_fluxes"; dir = DIR)
 for f in (SURF, EKE, FLUX)
     isfile(f) || error("no $f: this needs the run's surface, eke and surface_fluxes files (set DIR)")
 end

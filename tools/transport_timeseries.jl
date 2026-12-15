@@ -23,6 +23,7 @@
 # ENV: DIR (.), OUTDIR (plots), BSOSE_DIR (required), LONS (95,120,145), HALF (0.5), ISOBATHS (1000,3000), EDGE (-65)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_path, bsose_data_var
@@ -80,7 +81,7 @@ nanmean(v) = isempty(v) ? NaN : mean(v)
 
 # ── the runs ─────────────────────────────────────────────────────────────────────────────────────
 function run_series(run)
-    path = joinpath(DIR, "$(run)_eke.nc")
+    path = run_file(run, "eke"; dir = DIR)
     isfile(path) || error("$path not found (set DIR to the run directory)")
     NCDataset(path) do eke
         λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])
@@ -88,7 +89,7 @@ function run_series(run)
         zc, zf, _ = lv
         Nx, Ny, Nz = length(λ), length(φ), length(zc)
         hb = haskey(eke, "bottom_height") ? fill0(eke["bottom_height"][:, :]) :
-             NCDataset(d -> fill0(d["bottom_height"][:, :]), joinpath(DIR, "$(run)_surface.nc"))
+             NCDataset(d -> fill0(d["bottom_height"][:, :]), run_file(run, "surface"; dir = DIR))
         H = max.(-hb, 0.0)
         dz = [hb[i, j] < 0 ? max(0.0, zf[k+1] - max(zf[k], hb[i, j])) : 0.0 for i in 1:Nx, j in 1:Ny, k in 1:Nz]
         start = DateTime(string(eke.attrib["start_date"]))

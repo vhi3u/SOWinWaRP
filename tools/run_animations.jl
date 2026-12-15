@@ -13,6 +13,7 @@
 # here, unlike ./run_animate_simulation, whose 2014-06-01 is wrong for a March start. Each movie runs in its own process
 # with --compiled-modules=existing (memory: cpu-precompile-breaks-cuda); its output goes to animations/<RUN>_<movie>.log.
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 length(ARGS) == 1 || error("usage: julia --project=. tools/run_animations.jl <RUN>")
 const RUN  = ARGS[1]
 const ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -20,14 +21,14 @@ const OUT  = joinpath(ROOT, "animations")
 mkpath(OUT)
 
 const MOVIES = [
-    ("simulation", "animate_simulation", "$(RUN)_surface.nc"),
-    ("sea_ice",    "animate_sea_ice",    "$(RUN)_sea_ice.nc"),
+    ("simulation", "animate_simulation", run_file(RUN, "surface"; dir = ROOT)),
+    ("sea_ice",    "animate_sea_ice",    run_file(RUN, "sea_ice"; dir = ROOT)),
 ]
 
 nfail = 0
 for (name, fn, needs) in MOVIES
-    if !isfile(joinpath(ROOT, needs))
-        println("  ", rpad(name, 12), "skipped (no $needs)")
+    if !isfile(needs)
+        println("  ", rpad(name, 12), "skipped (no $(relpath(needs, ROOT)))")
         continue
     end
     logfile = joinpath(OUT, "$(RUN)_$(name).log")

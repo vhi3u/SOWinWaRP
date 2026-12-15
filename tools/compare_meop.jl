@@ -48,6 +48,7 @@
 #                                        profile's date, one per run year), so every year 2013-2023 is used
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
@@ -289,7 +290,7 @@ function sample_run(run, P, g; clim = false)
     np = length(P.time)
     MT, MS = fill(NaN, g.nk, np), fill(NaN, g.nk, np)
     sT, sS, nT, nS = zeros(g.nk, np), zeros(g.nk, np), zeros(Int, g.nk, np), zeros(Int, g.nk, np)
-    path = joinpath(DIR, "$(run)_eke.nc")
+    path = run_file(run, "eke"; dir = DIR)
     isfile(path) || error("$path not found (set DIR)")
     eke = NCDataset(path)
     λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])

@@ -28,6 +28,7 @@
 #     OUTDIR  figures                     (default: tools/bsose_comparison)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Oceananigans, Oceananigans.Units, Oceananigans.Grids
 using Oceananigans.Units: Time
 using NumericalEarth, NumericalEarth.ECCO
@@ -49,7 +50,7 @@ const MONTHS = parse.(Int, split(get(ENV, "MONTHS", "6,7,8,9,10,11,12,1"), ","))
 mkpath(OUTDIR)
 
 # ── the model grid, rebuilt exactly as compare_bsose.jl rebuilds it ───────────────────────────
-present = [r for r in RUNS if isfile(joinpath(DIR, "$(r)_surface.nc"))]
+present = [r for r in RUNS if isfile(run_file(r, "surface"; dir = DIR))]
 isempty(present) && error("no $(DIR)/<run>_surface.nc for any of $(join(RUNS, ", "))")
 for r in RUNS
     r in present || @warn "$r has no $(DIR)/$(r)_surface.nc -- skipping (still running, or it failed)"
@@ -59,7 +60,7 @@ end
 # LONGEST one. `first(present)` would let a single arm that died in month 3 silently truncate the
 # whole figure to three columns and look like a deliberate choice.
 function ntime(r)
-    ds = Dataset(joinpath(DIR, "$(r)_surface.nc"))
+    ds = Dataset(run_file(r, "surface"; dir = DIR))
     n = length(ds["time"])
     close(ds)
     return n
@@ -73,7 +74,7 @@ for r in present
         @warn "$r stopped at output $(nt[r]) of $(nt[refarm]) -- its later months will be blank"
 end
 
-ds0 = Dataset(joinpath(DIR, "$(refarm)_surface.nc"))
+ds0 = Dataset(run_file(refarm, "surface"; dir = DIR))
 nxf = size(ds0["T"], 1)
 SCALING = Int(nxf / (λ₂ - λ₁))
 z = ReferenceToStretchedDiscretization(; extent = Z_EXTENT, constant_spacing = DZ_SURFACE,
@@ -150,8 +151,8 @@ sectT = Dict{String,Vector{Matrix{Float64}}}()   # arm -> per-month (Ny, Nz)
 sectS = Dict{String,Vector{Matrix{Float64}}}()
 
 for r in present
-    dsu = Dataset(joinpath(DIR, "$(r)_surface.nc"))
-    sect_path = joinpath(DIR, "$(r)_midlon.nc")
+    dsu = Dataset(run_file(r, "surface"; dir = DIR))
+    sect_path = run_file(r, "midlon"; dir = DIR)
     dss = isfile(sect_path) ? Dataset(sect_path) : nothing
     dss === nothing && @warn "$r has no _midlon.nc -- it drops out of the section figures"
 

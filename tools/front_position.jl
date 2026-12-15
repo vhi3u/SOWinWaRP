@@ -56,6 +56,7 @@
 #      ICE_LOAD (1: add B-SOSE's sea-ice load back to its ETAN; 0 for the raw ETAN, as before 2026-12-10).
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
@@ -116,7 +117,7 @@ end
 
 function main()
     # ── the run: daily η to calendar-month means ───────────────────────────────────────────────
-    path = joinpath(DIR, "$(RUN)_free_surface.nc")
+    path = run_file(RUN, "free_surface"; dir = DIR)
     isfile(path) || error("no $path")
     fs = NCDataset(path)
     λ, φ = f64(fs["λ_caa"][:]), f64(fs["φ_aca"][:])
@@ -127,7 +128,7 @@ function main()
     landmask = if haskey(fs, "bottom_height")
         b = f64(fs["bottom_height"][:, :]); .!(b .< 0)
     else
-        sp = joinpath(DIR, "$(RUN)_surface.nc")
+        sp = run_file(RUN, "surface"; dir = DIR)
         isfile(sp) && NCDataset(d -> haskey(d, "bottom_height"), sp) ?
             NCDataset(d -> .!(f64(d["bottom_height"][:, :]) .< 0), sp) : nothing
     end
@@ -235,8 +236,8 @@ function main()
     landmask === nothing || (η1[landmask] .= NaN)
     scale = ones(length(λ), length(φ)); note = "η used as written"
     if abs(strength(η1[keepi, :], φ)) < 0.05 * abs(strength(B0[keepi, :], φ))
-        gp = ["_eke.nc", "_surface.nc"]; gfile = ""
-        for suf in gp; f = joinpath(DIR, RUN * suf); isfile(f) && (gfile = f; break); end
+        gfile = ""
+        for k in ("eke", "surface"); f = run_file(RUN, k; dir = DIR); isfile(f) && (gfile = f; break); end
         isempty(gfile) && error("η in $path is flat (η Δz / H?) and no _eke.nc or _surface.nc to read H from")
         Hc, dztop = NCDataset(gfile) do g
             zc, zf, _ = file_levels(g)

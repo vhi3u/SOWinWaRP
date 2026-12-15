@@ -36,7 +36,7 @@ ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 haskey(ENV, "BSOSE_DIR") || (ENV["BSOSE_DIR"] = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_records, bsose_window_mean, bsose_path, BSOSE_SOURCE
 include(joinpath(@__DIR__, "model_grid.jl"))      # file_levels, file_kbot
-include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_prefix
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 
 const RUNS      = isempty(ARGS) ? error("give one or more run names: julia --project=. tools/coastal_current.jl <RUN> [RUN...]") : ARGS
 const DIR       = get(ENV, "DIR", ".")
@@ -80,7 +80,7 @@ end
 const BCACHE = Dict{Tuple{DateTime,DateTime,Int}, Any}()   # B-SOSE window means, shared between runs on the same windows
 
 function read_run(name)
-    path = joinpath(DIR, "$(run_prefix(name))_eke.nc")
+    path = run_file(name, "eke"; dir = DIR)
     isfile(path) || error("no $path")
     ds = NCDataset(path)
     λ, φ = f64(ds["λ_caa"][:]), f64(ds["φ_aca"][:])

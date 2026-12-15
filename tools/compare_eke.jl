@@ -37,6 +37,7 @@
 #      RUN_IB (auto, 1, 0), BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
@@ -94,7 +95,7 @@ function bsose_monthly_etan(λ, φ, date)
 end
 
 function open_run(name)
-    path = joinpath(DIR, "$(name)_free_surface.nc")
+    path = run_file(name, "free_surface"; dir = DIR)
     isfile(path) || error("no $path")
     ds = NCDataset(path)
     start = DateTime(string(ds.attrib["start_date"]))
@@ -107,7 +108,7 @@ function open_run(name)
     scale = ones(length(λ), length(φ)); note = "η used as written"
     if abs(drop(η1)) < 0.05 * abs(drop(B0))
         gfile = ""
-        for suf in ("_eke.nc", "_surface.nc"); f = joinpath(DIR, name * suf); isfile(f) && (gfile = f; break); end
+        for k in ("eke", "surface"); f = run_file(name, k; dir = DIR); isfile(f) && (gfile = f; break); end
         isempty(gfile) && error("η in $path is flat (η Δz / H?) and no _eke.nc or _surface.nc to read H from")
         Hc = NCDataset(gfile) do gd
             zc, zf, _ = file_levels(gd)

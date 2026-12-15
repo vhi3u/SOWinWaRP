@@ -21,6 +21,7 @@
 # by hand for a file that predates it.
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets
 using CairoMakie
 using Printf
@@ -451,7 +452,7 @@ end
     animate_simulation(run_name; kwargs...)
 
 Animate the run written under `run_name`, reading `\$(run_name)_surface.nc` and
-`\$(run_name)_midlon.nc` and writing three videos into `output_dir`. A missing input
+`\$(run_name)_midlon.nc` (found by `run_file`: output/<run>/, else the repo root) and writing three videos into `output_dir`. A missing input
 file is reported and its animations skipped, so this works on a run that wrote
 only one of the two.
 
@@ -466,8 +467,8 @@ each frame with its date. It defaults to `nothing`, which lets each file resolve
 own — see "Calendar dates" above. Pass it only to override what the files say.
 """
 function animate_simulation(run_name;
-    surface_file=get(ENV, "SURFACE_FILE", "$(run_name)_surface.nc"),
-    midlon_file=get(ENV, "MIDLON_FILE", "$(run_name)_midlon.nc"),
+    surface_file=get(ENV, "SURFACE_FILE", run_file(run_name, "surface")),
+    midlon_file=get(ENV, "MIDLON_FILE", run_file(run_name, "midlon")),
     output_dir=get(ENV, "ANIMATION_DIR", "animations"),
     framerate=parse(Int, get(ENV, "FRAMERATE", "8")),
     focus_depth=parse(Float64, get(ENV, "FOCUS_DEPTH", "500")),

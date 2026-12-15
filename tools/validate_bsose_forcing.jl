@@ -37,6 +37,7 @@
 #     BAND                     open-side cells compared (default 2, inside the nest's ~4-cell band)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
 include(joinpath(@__DIR__, "..", "src", "setup_bsose.jl"))   # default_bsose_directory, resolve_bsose_filename, bsose_window_center
@@ -52,7 +53,7 @@ mkpath(OUTDIR)
 f64(A) = Float64.(coalesce.(A, NaN))
 
 # ── the run: grid, open sides, daily top-cell T and S ──────────────────────────────────────────
-const SURF = joinpath(DIR, "$(RUN)_surface.nc")
+const SURF = run_file(RUN, "surface"; dir = DIR)
 isfile(SURF) || error("no $SURF (set DIR)")
 sd = Dataset(SURF)
 λc, φc = f64(sd["λ_caa"][:]), f64(sd["φ_aca"][:])

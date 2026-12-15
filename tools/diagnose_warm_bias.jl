@@ -51,6 +51,7 @@
 #     OUTPUT_DIR       where the PNGs go ("plots")
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets
 using CairoMakie
 using Printf
@@ -631,8 +632,8 @@ end
 function main()
     mkpath(OUTPUT_DIR)
 
-    midlon_path = joinpath(RUN_DIR, "$(RUN_NAME)_midlon.nc")
-    face_path = joinpath(RUN_DIR, "$(RUN_NAME)_face_west.nc")
+    midlon_path = run_file(RUN_NAME, "midlon"; dir = RUN_DIR)
+    face_path = run_file(RUN_NAME, "face_west"; dir = RUN_DIR)
     isfile(midlon_path) || error("""No $(midlon_path).
                                     Set RUN_NAME and RUN_DIR to point at the run's output.""")
 

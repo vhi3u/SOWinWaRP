@@ -18,6 +18,7 @@
 # out/diag_<RUN>); every tool's figures go to plots/<RUN>/ (OUTDIR set per tool), not loose in plots/.
 # TARGETS below are the roadmap's (vault: Model Validation Roadmap.md); change them there and here together.
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Printf
 
 length(ARGS) == 2 || error("usage: julia --project=. tools/run_diagnostics.jl <RUN> <CONTROL>")
@@ -42,7 +43,7 @@ for (t, _, _) in STEPS
     isfile(joinpath(ROOT, "tools", "$t.jl")) || error("tools/$t.jl not found")
 end
 for r in (RUN, CONTROL)
-    isfile(joinpath(ROOT, "$(r)_surface.nc")) || error("no $(r)_surface.nc in $ROOT: is $r finished, and its name right?")
+    isfile(run_file(r, "surface"; dir = ROOT)) || error("no $(run_file(r, "surface"; dir = ROOT)): is $r finished, and its name right?")
 end
 
 const LOGDIR = joinpath(ROOT, "out", "$(RUN)_diagnostics")   # not out/diag_RUN: that is the diagnostics job's own log

@@ -28,6 +28,7 @@
 # band and is deleted there as well.
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 include(joinpath(@__DIR__, "mld.jl"))
@@ -45,7 +46,7 @@ LAT_RANGE  = range_env("LAT_RANGE", "-70:-60")
 HOV_LAT    = range_env("HOV_LAT", "-67:-62")
 WINTER     = 6:10
 
-file(kind) = (p = joinpath(DIR, "$(RUN)_$(kind).nc"); isfile(p) || error("$p not found; set DIR"); p)
+file(kind) = (p = run_file(RUN, kind; dir = DIR); isfile(p) || error("$p not found; set DIR"); p)
 g(A) = Float64.(coalesce.(A, NaN))
 surface_slice(v) = ndims(v) == 4 ? g(v[:, :, 1, :]) : g(v[:, :, :])
 

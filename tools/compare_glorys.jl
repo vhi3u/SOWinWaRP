@@ -43,6 +43,7 @@
 #                                  1.0 degC; larger values are drawn at the end colour)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NumericalEarth
 using NumericalEarth.DataWrangling: BoundingBox, Metadatum, metadata_path, dataset_variable_name
 using NumericalEarth.DataWrangling.GLORYS: GLORYSMonthly
@@ -68,8 +69,8 @@ mkpath(OUTDIR); mkpath(GLORYS_DIR)
 f64(A) = Float64.(coalesce.(A, NaN))
 
 # ── the run's grid, mask and months ───────────────────────────────────────────────────────────
-const SURF = joinpath(DIR, "$(RUN)_surface.nc")
-const SECT = joinpath(DIR, "$(RUN)_midlon.nc")
+const SURF = run_file(RUN, "surface"; dir = DIR)
+const SECT = run_file(RUN, "midlon"; dir = DIR)
 isfile(SURF) || error("no $SURF")
 HAVE_SECT = isfile(SECT)
 HAVE_SECT || @warn "no $SECT: surface comparison only"

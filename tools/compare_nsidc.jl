@@ -48,6 +48,7 @@
 #   REF, REF_DIR                 a second run, and its directory (DIR)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
 include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
@@ -92,7 +93,7 @@ nsidc_index(x, y) = (round(Int, (x - gx[1]) / DX) + 1, round(Int, (y - gy[1]) / 
 
 # ── the run's geometry ──────────────────────────────────────────────────────────────────────────
 function run_geometry(dir, run)
-    ds = NCDataset(joinpath(dir, "$(run)_surface.nc"))
+    ds = NCDataset(run_file(run, "surface"; dir = dir))
     λc, φc = f64(ds["λ_caa"][:]), f64(ds["φ_aca"][:])
     start = DateTime(string(ds.attrib["start_date"]))
     bh = ds["bottom_height"]
@@ -135,7 +136,7 @@ compared = inbox .& (surface .== 50) .& (2 .* n_wet .> n_placed) .& (n_placed .>
 
 # ── monthly run concentration ───────────────────────────────────────────────────────────────────
 function run_months(dir, run, start, wet, P)
-    ice = NCDataset(joinpath(dir, "$(run)_sea_ice.nc"))
+    ice = NCDataset(run_file(run, "sea_ice"; dir = dir))
     t = f64(ice["time"][:])
     groups = Dict{Tuple{Int,Int},Vector{Int}}()
     for (n, s) in enumerate(t)

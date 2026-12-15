@@ -31,6 +31,7 @@
 #      NORTH_EDGE (-55), S_ICE (4, g/kg), WINTER (6,7,8,9,10)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
 
@@ -72,7 +73,7 @@ band_area(lo, hi, λ0, λ1) = R^2 * deg2rad(λ1 - λ0) * (sind(hi) - sind(lo))
 fresh(V) = V * ρᵢ / ρ_fw * (1 - S_ICE / S_REF)
 
 # ── model ────────────────────────────────────────────────────────────────────────────────────
-ice_path = joinpath(DIR, "$(RUN)_sea_ice.nc")
+ice_path = run_file(RUN, "sea_ice"; dir = DIR)
 isfile(ice_path) || error("$ice_path not found; set DIR to the run directory")
 ds = NCDataset(ice_path)
 λ = g(ds["λ_caa"][:]); φ = g(ds["φ_aca"][:])

@@ -39,6 +39,7 @@
 #      SPLIT (2015-03-01), COASTAL (coastal_freshwater_hj.nc; used only for a run whose metadata names Hammond & Jones)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 using NCDatasets, CairoMakie, Dates, Printf, Statistics, Serialization
 include(joinpath(@__DIR__, "model_grid.jl"))   # file_levels
@@ -78,7 +79,7 @@ Per 30-day window of <RUN>_eke.nc and per (box, layer): salt content, side trans
 the surface input averaged over the window. Every flux in psu m³/s, contents in psu m³.
 """
 function run_budget(run)
-    eke_path = joinpath(DIR, "$(run)_eke.nc")
+    eke_path = run_file(run, "eke"; dir = DIR)
     isfile(eke_path) || error("$eke_path not found (set DIR to the run directory)")
     eke = NCDataset(eke_path)
     λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])
@@ -87,7 +88,7 @@ function run_budget(run)
     Nx, Ny, Nz = length(λ), length(φ), length(zc)
     size(eke["S"], 3) == Nz || error("$eke_path holds $(size(eke["S"], 3)) levels of S, not the full $Nz")
     hb = haskey(eke, "bottom_height") ? fill0(eke["bottom_height"][:, :]) :
-         NCDataset(d -> fill0(d["bottom_height"][:, :]), joinpath(DIR, "$(run)_surface.nc"))
+         NCDataset(d -> fill0(d["bottom_height"][:, :]), run_file(run, "surface"; dir = DIR))
     start = DateTime(string(eke.attrib["start_date"]))
     window = haskey(eke.attrib, "averaging_window_seconds") ? Float64(eke.attrib["averaging_window_seconds"]) : 30DAY
     # the run ADDED Hammond & Jones as a forcing (not in its flux file): _ibobc's "constant, from coastal_freshwater_hj.nc
@@ -116,7 +117,7 @@ function run_budget(run)
     end
 
     # surface input per day (psu m³/s per box), then onto the windows
-    fl_path, sf_path = joinpath(DIR, "$(run)_surface_fluxes.nc"), joinpath(DIR, "$(run)_surface.nc")
+    fl_path, sf_path = run_file(run, "surface_fluxes"; dir = DIR), run_file(run, "surface"; dir = DIR)
     fl, sf = NCDataset(fl_path), NCDataset(sf_path)
     saltname = haskey(fl, "brine_salt_flux") ? "brine_salt_flux" : haskey(fl, "ice_salt_flux") ? "ice_salt_flux" :
                error("$fl_path has neither brine_salt_flux nor ice_salt_flux")
@@ -183,7 +184,7 @@ function run_budget(run)
     # EXACT sides and floor from <RUN>_faces.nc when the run wrote it (FACE_FLUXES): the model's own advective salt flux
     # (Fx, Fy, Fz, psu m³/s, eddies in) and volume transport (Qx, Qy, Qz) through every face, and its vertical diffusive
     # flux Dz, 30-day means on the same windows as _eke.nc. They replace the mean-flow rebuild above.
-    faces_path = joinpath(DIR, "$(run)_faces.nc")
+    faces_path = run_file(run, "faces"; dir = DIR)
     exact = isfile(faces_path)
     bottom = floorvol = fwvol = nothing
     if exact

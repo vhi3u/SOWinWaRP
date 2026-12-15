@@ -39,6 +39,7 @@
 #                  section T/S maps (default: the 99th percentile of |Δ| over the months drawn)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
 
 include(joinpath(@__DIR__, "model_grid.jl"))   # file_levels, file_kbot, section_column
@@ -55,7 +56,7 @@ const PREFIX = "$(RUN_A)_vs_$(RUN_B)"
 mkpath(OUTDIR)
 
 f64(A) = Float64.(coalesce.(A, NaN))
-file(dir, run, kind) = joinpath(dir, "$(run)_$(kind).nc")
+file(dir, run, kind) = run_file(run, kind; dir = dir)
 for (dir, run) in ((DIR_A, RUN_A), (DIR_B, RUN_B)), kind in ("surface", "sea_ice")
     isfile(file(dir, run, kind)) || error("no $(file(dir, run, kind)); set DIR (or DIR_A/DIR_B) to where the runs are")
 end

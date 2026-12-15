@@ -32,6 +32,7 @@
 # ENV: DIR, OUTDIR, BSOSE_DIR, WINTER (months for the profile, default 6,7,8,9,10)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -49,7 +50,7 @@ g(A) = Float64.(coalesce.(A, NaN))
 z(A) = replace(A, NaN => 0.0)
 
 # ── model ────────────────────────────────────────────────────────────────────────────────────
-ice_path = joinpath(DIR, "$(RUN)_sea_ice.nc")
+ice_path = run_file(RUN, "sea_ice"; dir = DIR)
 isfile(ice_path) || error("$ice_path not found; set DIR to the run directory")
 ds = NCDataset(ice_path)
 λ = g(ds["λ_caa"][:]); φ = g(ds["φ_aca"][:])
@@ -96,7 +97,7 @@ model_net = Dict(s => model_in[s] .+ model_out[s] for s in sides)
 
 # the budget's domain drift, as a check
 drift = fill(NaN, length(months))
-flux_path = joinpath(DIR, "$(RUN)_sea_ice_fluxes.nc")
+flux_path = run_file(RUN, "sea_ice_fluxes"; dir = DIR)
 if isfile(flux_path)
     fs = NCDataset(flux_path); di = NCDataset(ice_path)
     ρᵢ = Float64(get(fs.attrib, "ice_density", 900.0))

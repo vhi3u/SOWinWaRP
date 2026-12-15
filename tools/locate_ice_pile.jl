@@ -33,6 +33,7 @@
 # ==============================================================================
 
 # HDF5 file locking off, so reading a run that is still writing cannot block its writer
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
 using NCDatasets, CairoMakie, Printf, Dates
@@ -47,8 +48,8 @@ const THICK      = parse(Float64, get(ENV, "THICK", "5"))
 const BAND       = parse(Int, get(ENV, "BAND", "4"))
 mkpath(OUTDIR)
 
-const ICE_FILE  = joinpath(DIR, "$(RUN)_sea_ice.nc")
-const SURF_FILE = joinpath(DIR, "$(RUN)_surface.nc")
+const ICE_FILE  = run_file(RUN, "sea_ice"; dir = DIR)
+const SURF_FILE = run_file(RUN, "surface"; dir = DIR)
 for f in (ICE_FILE, SURF_FILE)
     isfile(f) || error("no $f (set DIR)")
 end

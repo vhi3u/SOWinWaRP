@@ -37,6 +37,7 @@
 #     OUTDIR       where figures go (tools/boundary_maps)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf, Statistics
 
 const RUN        = get(ENV, "RUN_NAME", length(ARGS) > 0 ? ARGS[1] : "20D_glorys_pinned")
@@ -111,7 +112,7 @@ function edge_profiles(S; trim = 0)
 end
 
 # ------------------------------------------------------------------------------
-sf = joinpath(DIR, "$(RUN)_surface.nc")
+sf = run_file(RUN, "surface"; dir = DIR)
 isfile(sf) || error("no surface file at $sf")
 
 ds = Dataset(sf)

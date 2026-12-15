@@ -37,6 +37,7 @@
 #     MLD_MAX colour ceiling for the maps, m  (default: 400)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Oceananigans, Oceananigans.Units, Oceananigans.Grids
 using NumericalEarth, NumericalEarth.ECCO
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
@@ -62,8 +63,8 @@ const DIR_CANDIDATES = [".", "surface_tests"]
 function resolve_dir(run)
     haskey(ENV, "DIR") && return ENV["DIR"]
     for d in DIR_CANDIDATES
-        isfile(joinpath(d, "$(run)_eke.nc")) && return d
-        isfile(joinpath(d, "$(run)_midlon.nc")) && return d
+        isfile(run_file(run, "eke"; dir = d)) && return d
+        isfile(run_file(run, "midlon"; dir = d)) && return d
     end
     error("found no $(run)_eke.nc or $(run)_midlon.nc under " *
           join(map(d -> "\"$d\"", DIR_CANDIDATES), " or ") *
@@ -81,8 +82,8 @@ const START   = DateTime(get(ENV, "START", "2014-06-01"))
 const MLD_MAX = parse(Float64, get(ENV, "MLD_MAX", "400"))
 mkpath(OUTDIR)
 
-eke_path  = joinpath(DIR, "$(RUN)_eke.nc")
-sect_path = joinpath(DIR, "$(RUN)_midlon.nc")
+eke_path  = run_file(RUN, "eke"; dir = DIR)
+sect_path = run_file(RUN, "midlon"; dir = DIR)
 has_eke   = isfile(eke_path)
 has_sect  = isfile(sect_path)
 has_eke || has_sect || error("neither $eke_path nor $sect_path exists -- nothing to compare")

@@ -40,6 +40,7 @@
 # (not LINES: Julia reads LINES as the terminal height, and "-63,-60" there breaks its own printing)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -74,7 +75,7 @@ add!(a::Acc, x) = isfinite(x) && (a.s += x; a.n += 1)
 val(a::Acc) = a.n == 0 ? NaN : a.s / a.n
 
 # ── the run: grid, months ──────────────────────────────────────────────────────────────────────
-ice_path, eke_path = joinpath(DIR, "$(RUN)_sea_ice.nc"), joinpath(DIR, "$(RUN)_eke.nc")
+ice_path, eke_path = run_file(RUN, "sea_ice"; dir = DIR), run_file(RUN, "eke"; dir = DIR)
 isfile(ice_path) || error("$ice_path not found; set DIR to the run directory")
 isfile(eke_path) || error("$eke_path not found; set DIR to the run directory")
 ds = NCDataset(ice_path)

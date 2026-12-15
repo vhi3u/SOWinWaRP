@@ -28,6 +28,7 @@
 # ENV: DIR (.), OUTDIR (plots), BSOSE_DIR (required), EDGE (-65), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_path, bsose_data_var
@@ -123,14 +124,14 @@ end
 
 # ── the runs: eastward transport at their boundary columns, per 30-day window ───────────────────
 function run_transports(run)
-    path = joinpath(DIR, "$(run)_eke.nc")
+    path = run_file(run, "eke"; dir = DIR)
     isfile(path) || error("$path not found (set DIR)")
     NCDataset(path) do eke
         φ = f64(eke["φ_aca"][:]); λ = f64(eke["λ_caa"][:])
         zc, zf, _ = file_levels(eke)
         Nx, Ny, Nz = length(λ), length(φ), length(zc)
         hb = haskey(eke, "bottom_height") ? fill0(eke["bottom_height"][:, :]) :
-             NCDataset(d -> fill0(d["bottom_height"][:, :]), joinpath(DIR, "$(run)_surface.nc"))
+             NCDataset(d -> fill0(d["bottom_height"][:, :]), run_file(run, "surface"; dir = DIR))
         dzc(i) = [hb[i, j] < 0 ? max(0.0, zf[k+1] - max(zf[k], hb[i, j])) : 0.0 for j in 1:Ny, k in 1:Nz]
         dzW, dzE = dzc(1), dzc(Nx)
         dy = R_EARTH * deg2rad(φ[2] - φ[1])

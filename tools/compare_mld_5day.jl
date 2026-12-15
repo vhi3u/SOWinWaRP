@@ -35,6 +35,7 @@
 #      ICE_MIN (0.15), ZMAX (1500 m), MIN_RECORDS (5-day only, 4), MLD_DT (0.03 kg/m³, read by mld.jl)
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
@@ -60,7 +61,7 @@ label(d) = Dates.format(d, "yyyy-mm-dd")
 
 function main()
     # ── the run ──────────────────────────────────────────────────────────────────────────────
-    eke_path = joinpath(DIR, "$(RUN)_eke.nc")
+    eke_path = run_file(RUN, "eke"; dir = DIR)
     isfile(eke_path) || error("$eke_path not found; set DIR to the run directory")
     eke = NCDataset(eke_path)
     λ, φ = f64(eke["λ_caa"][:]), f64(eke["φ_aca"][:])

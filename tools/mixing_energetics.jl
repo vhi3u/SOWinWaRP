@@ -105,6 +105,7 @@
 # window, not the physics.
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 include(joinpath(@__DIR__, "mld.jl"))      # one implementation of the threshold, shared
 
@@ -510,8 +511,8 @@ end
 # global empty, silently, which is how this returned "--" the first time. `findfirst` keeps the
 # assignment out of the loop body entirely.
 hit = isempty(MODEL_RUN) ? nothing :
-      findfirst(d -> isfile(joinpath(d, "$(MODEL_RUN)_eke.nc")), MODEL_DIRS)
-model_path = hit === nothing ? "" : joinpath(MODEL_DIRS[hit], "$(MODEL_RUN)_eke.nc")
+      findfirst(d -> isfile(run_file(MODEL_RUN, "eke"; dir = d)), MODEL_DIRS)
+model_path = hit === nothing ? "" : run_file(MODEL_RUN, "eke"; dir = MODEL_DIRS[hit])
 
 if !isempty(MODEL_RUN)
     isempty(model_path) ?

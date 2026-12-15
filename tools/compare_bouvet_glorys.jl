@@ -45,6 +45,7 @@
 #     S_LIM, T_LIM                 colour limits of the differences (0.3 g/kg, 1.0 degC); MLD_LIM (100 m)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
 
 include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))   # ncar_glorys_file, NCAR_MARGIN
@@ -71,8 +72,8 @@ mkpath(OUTDIR)
 f64(A) = Float64.(coalesce.(A, NaN))
 
 # ── the run's grid, floor and days ────────────────────────────────────────────────────────────
-const SURF = joinpath(DIR, "$(RUN)_surface.nc")
-const SECT = joinpath(DIR, "$(RUN)_midlon.nc")
+const SURF = run_file(RUN, "surface"; dir = DIR)
+const SECT = run_file(RUN, "midlon"; dir = DIR)
 for f in (SURF, SECT)
     isfile(f) || error("no $f")
 end

@@ -43,6 +43,7 @@
 #     S_LIM     colour limit for ΔS maps, g/kg      (default: 99th percentile of |ΔS|)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Oceananigans, Oceananigans.Units, Oceananigans.Grids
 using NumericalEarth
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
@@ -60,7 +61,7 @@ const FIRST_MONTH = haskey(ENV, "FIRST_MONTH") ? parse_month(ENV["FIRST_MONTH"])
 const LAST_MONTH  = haskey(ENV, "LAST_MONTH")  ? parse_month(ENV["LAST_MONTH"])  : nothing
 mkpath(OUTDIR)
 
-surf_file = joinpath(DIR, "$(RUN)_surface.nc")
+surf_file = run_file(RUN, "surface"; dir = DIR)
 isfile(surf_file) || error("no $surf_file")
 
 # ── the model's surface record ────────────────────────────────────────────────────────────────

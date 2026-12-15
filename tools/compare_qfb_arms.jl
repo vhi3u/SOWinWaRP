@@ -16,6 +16,7 @@
 # Settings are here, not in ENV.
 # ==============================================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Dates, Printf
 
 const BSOSE_DIR = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
@@ -28,8 +29,8 @@ const REPORT = joinpath(OUTDIR, "qfb_arms_report.txt")
 const TOOLS  = @__DIR__
 
 mkpath(OUTDIR)
-for r in RUNS, suffix in ("_surface.nc", "_midlon.nc", "_free_surface.nc", "_eke.nc")
-    isfile(r * suffix) || error("no $(r * suffix) here ($(pwd())); run this from the runs' output directory")
+for r in RUNS, kind in ("surface", "midlon", "free_surface", "eke")
+    isfile(run_file(r, kind)) || error("no $(run_file(r, kind)) ($(pwd())); run this from the repo root")
 end
 
 const BASE_ENV = Dict("BSOSE_DIR" => BSOSE_DIR, "OUTDIR" => OUTDIR, "HDF5_USE_FILE_LOCKING" => "FALSE")

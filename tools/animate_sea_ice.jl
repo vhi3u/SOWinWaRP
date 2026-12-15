@@ -29,6 +29,7 @@
 #     SNOW_LIMS      snow thickness scale, m         (default: 99.5th percentile, scanned)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 include(joinpath(@__DIR__, "animate_simulation.jl"))   # functions only: no side effects
 
 "`name` from `ds` as Float32 (x, y, time), dropping a singleton z if the writer kept one."
@@ -47,7 +48,7 @@ function centre_on_cells(A, n, dim)
 end
 
 function animate_sea_ice(run_name;
-    sea_ice_file=get(ENV, "SEA_ICE_FILE", "$(run_name)_sea_ice.nc"),
+    sea_ice_file=get(ENV, "SEA_ICE_FILE", run_file(run_name, "sea_ice")),
     output_dir=get(ENV, "ANIMATION_DIR", "animations"),
     framerate=parse(Int, get(ENV, "FRAMERATE", "8")),
     start_date=nothing,

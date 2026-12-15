@@ -43,6 +43,7 @@
 #     OUTDIR        where the figures go                     (default: plots)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
 const DIR    = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
@@ -119,9 +120,9 @@ isempty(SEL) && error("no B-SOSE record between $START and $STOP")
 const LABELS = [Dates.format(window_center(bstamps[k]), "yyyy-mm") for k in SEL]
 
 # ── our run ───────────────────────────────────────────────────────────────────────────────────
-hit = findfirst(d -> isfile(joinpath(d, "$(RUN)_eke.nc")), MDIRS)
+hit = findfirst(d -> isfile(run_file(RUN, "eke"; dir = d)), MDIRS)
 hit === nothing && error("no $(RUN)_eke.nc under $(join(MDIRS, " or "))")
-const MPATH = joinpath(MDIRS[hit], "$(RUN)_eke.nc")
+const MPATH = run_file(RUN, "eke"; dir = MDIRS[hit])
 @info "model column from $MPATH"
 
 mds = Dataset(MPATH)

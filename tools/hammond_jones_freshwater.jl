@@ -42,6 +42,7 @@
 #     DIR            where <RUN>_surface.nc is (default .)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf
 
 const DATA_DIR = let d = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
@@ -145,7 +146,7 @@ header = join([@sprintf("%10s", name) for (name, _) in fields])
 # ── on the run's coast ───────────────────────────────────────────────────────────────────────
 coast = "every cell"
 if !isempty(RUN)
-    surf = joinpath(DIR, "$(RUN)_surface.nc")
+    surf = run_file(RUN, "surface"; dir = DIR)
     isfile(surf) || error("no $surf (set DIR)")
     wet = NCDataset(surf) do ds
         Float64.(coalesce.(ds["bottom_height"][:, :], 0.0)) .< 0

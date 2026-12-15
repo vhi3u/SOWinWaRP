@@ -71,6 +71,7 @@
 #     OUTDIR       figures                                                  (default: plots)
 # ==============================================================================
 
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics, CairoMakie
 
 include(joinpath(@__DIR__, "mld.jl"))      # rho_theta, MLD_EOS
@@ -116,8 +117,8 @@ function alpha_beta(T, S)
 end
 
 # ── the model ─────────────────────────────────────────────────────────────────────────────────
-const FLUXFILE = joinpath(DIR, "$(RUN)_surface_fluxes.nc")
-const SURFFILE = joinpath(DIR, "$(RUN)_surface.nc")
+const FLUXFILE = run_file(RUN, "surface_fluxes"; dir = DIR)
+const SURFFILE = run_file(RUN, "surface"; dir = DIR)
 for f in (FLUXFILE, SURFFILE)
     isfile(f) || error("$f not found (set DIR to the run directory)")
 end
