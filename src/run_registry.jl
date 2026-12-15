@@ -40,6 +40,7 @@ const RUN_REGISTRY = [
     (short = "cpl_hc05", long = "cpl_hc05",                                                                 note = "cpl_turn17_ne6e6 with ice_consolidation_thickness 0.5 m (MITgcm HO)"),
     (short = "cpl_melt", long = "cpl_melt",                                                                 note = "cpl_turn17_ne6e6 with Hibler's melt-area rule 1/(2h) (ClimaSeaIce has ℵ/(2h))"),
     (short = "cpl_mitmelt", long = "cpl_mitmelt",                                                           note = "cpl_melt with B-SOSE's ice-ocean heat flux (3.86e-5 m/s, whole cell) and shortwave through bare ice"),
+    (short = "cpl_noslip", long = "cpl_noslip",                                                             note = "cpl_mitmelt with no-slip coasts for the sea ice (every earlier nested run was free slip, whatever it said)"),
     (short = "cpl_icenudge", long = "cpl_icenudge",                                                         note = "DIAGNOSTIC: cpl_melt with the sea ice relaxed to B-SOSE's 5-day SIarea/SIheff (1 day), salt-consistent"),
     # -- B-SOSE surface-flux (ocean-only) lineage --
     (short = "flx0",          long = "bsose_ggl_hj_pr207_bsoseflux",                                       note = "B-SOSE surface fluxes, ice load in η"),
