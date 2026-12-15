@@ -15,7 +15,7 @@
 # the roadmap target, PASS / FAIL (or "info" for a reference number). The control's values come from the same tool
 # outputs where the tool ran both, else from out/<CONTROL>_diagnostics/scores.tsv (written when the control's own
 # diagnostics ran). Each tool's full output is in out/<RUN>_diagnostics/<tool>.log (the queued job's own log is
-# out/diag_<RUN>); figures land where the tool puts them.
+# out/diag_<RUN>); every tool's figures go to plots/<RUN>/ (OUTDIR set per tool), not loose in plots/.
 # TARGETS below are the roadmap's (vault: Model Validation Roadmap.md); change them there and here together.
 
 using Printf
@@ -47,13 +47,15 @@ end
 
 const LOGDIR = joinpath(ROOT, "out", "$(RUN)_diagnostics")   # not out/diag_RUN: that is the diagnostics job's own log
 mkpath(LOGDIR)
-println("diagnostics: $RUN against $CONTROL; full output in out/$(RUN)_diagnostics/")
+const FIGDIR = joinpath(ROOT, "plots", RUN)                  # every tool's figures, through its OUTDIR
+mkpath(FIGDIR)
+println("diagnostics: $RUN against $CONTROL; full output in out/$(RUN)_diagnostics/, figures in plots/$(RUN)/")
 
 results = Tuple{String, Bool, Float64}[]
 for (tool, args, env) in STEPS
     logfile = joinpath(LOGDIR, "$tool.log")
     jl  = `$(Base.julia_cmd()) --compiled-modules=existing --project=$ROOT $(joinpath(ROOT, "tools", "$tool.jl")) $args`
-    cmd = Cmd(addenv(jl, env...); dir = ROOT, ignorestatus = true)
+    cmd = Cmd(addenv(jl, env..., "OUTDIR" => FIGDIR); dir = ROOT, ignorestatus = true)
     t₀  = time()
     p   = open(io -> run(pipeline(cmd; stdout = io, stderr = io)), logfile, "w")   # stdout and stderr, one file
     ok, mins = success(p), (time() - t₀) / 60
