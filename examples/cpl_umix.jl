@@ -422,7 +422,7 @@ let d = CATKEMixingLength()   # the defaults these are scaled from must still be
 end
 
 closure = (CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), Float64;
-                                    mixing_length = CATKEMixingLength(Cᵇ = 0.01, UMIX...),
+                                    mixing_length = CATKEMixingLength(; Cᵇ = 0.01, UMIX...),
                                     turbulent_kinetic_energy_equation = CATKEEquation(Cᵂϵ = 1.0)),
            HorizontalScalarDiffusivity(ν = 10.0, κ = 10.0),
            VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(); ν = 1e-3, κ = 1e-5))
