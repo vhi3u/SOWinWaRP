@@ -263,7 +263,7 @@ mkpath(OUTDIR)
 pctl(v, p) = (s = sort(filter(isfinite, v)); isempty(s) ? 1.0 : s[clamp(round(Int, p * length(s)), 1, length(s))])
 for (sname, ks) in (("year", mk), ("winter", season(mk, WINTER)), ("summer", season(mk, SUMMER)))
     isempty(ks) && continue
-    fig = Figure(size = (1500, 950))
+    fig = Figure(size = (1500, 1250))
     for (n, f) in enumerate(FIELDS)
         M = mean(XX[f.name][k] for k in ks)
         lim = max(pctl(abs.(vec(M)), 0.98), 1e-6)
@@ -275,9 +275,9 @@ for (sname, ks) in (("year", mk), ("winter", season(mk, WINTER)), ("summer", sea
         hlines!(ax, [-62, -57, -53], color = :purple, linestyle = :dot, linewidth = 0.8)
         Colorbar(fig[(n - 1) ÷ 2 + 1, 2((n - 1) % 2) + 2], hm)
     end
-    Label(fig[3, 3:4], "Black: $(round(Int, SHELF_DEPTH)) m isobath (shelf south of 63S). Green: 66, 64, 60S. Purple: pack 62-57S, north of 53S.\n" *
+    Label(fig[4, 1:4], "Black: $(round(Int, SHELF_DEPTH)) m isobath (shelf south of 63S). Green: 66, 64, 60S. Purple: pack 62-57S, north of 53S.\n" *
           "Red = B-SOSE adds (warmer, moister, wetter, more radiation). Timing ASSUMED: record r from $(Date(XX_START)) every $(XX_PERIOD).",
-          fontsize = 12, tellwidth = false)
+          fontsize = 12, tellwidth = false)   # its own row: a Label sharing row 3 set that row's height (lwdown squashed)
     p = joinpath(OUTDIR, "bsose_forcing_adjustment_map_$(sname).png"); save(p, fig); @info "wrote $p"
 end
 
