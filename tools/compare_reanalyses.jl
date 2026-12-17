@@ -22,11 +22,15 @@
 #     excess    run - hi above, run - lo below (signed), 0 inside: how far outside the envelope
 # REGIONS: the COAST (wet cells within COAST_CELLS of the run's land, south of 60S), OFFSHORE 70-60S, and the bands
 # 60-55S, 55-50S, 50-45S. By season (DJF MAM JJA SON) and all months: cos(lat)-weighted means of run - B, run - G,
-# G - B, |G - B|, the % of cell-months outside, and the mean excess. The first month or two are still close to
+# G - B, |G - B|, the % of cell-months outside, and the mean excess; then the same test on the MEAN FIELDS of the
+# season (or of all months): run, B and G each averaged first, so eddies mostly cancel. READ THE MEAN-FIELD COLUMNS:
+# month by month the run's own eddies put it outside two other fields ~2/3 of the time by chance (three independent
+# draws), so the monthly out % is noise wherever eddies dominate (55-45S). The first month or two are still close to
 # B-SOSE's initial state, so the run sits near B there by construction.
-# SCORE (row 1.6, per run, all months): env_out_{T,S}_<region> (% outside) and env_excess_{T,S}_<region>.
+# SCORE (row 1.6, per run, the all-months mean fields): env_out_{T,S}_<region> (% of area outside) and
+# env_excess_{T,S}_<region>.
 # WRITES OUTDIR/reanalyses_<RUN>.png: rows T and S over all months and over Dec-Feb; columns run - B-SOSE,
-# GLORYS - B-SOSE, and the time-mean excess (where the run is outside the envelope).
+# GLORYS - B-SOSE, and the excess of the mean fields (where the run's mean is outside both reanalyses' means).
 # ENV: DIR (.), OUTDIR (plots), BSOSE_DIR (PACE data dir), GLORYS_DIR (BSOSE_DIR/glorys_monthly), MIN_DAYS (20),
 #      TOL_T (0.1 °C), TOL_S (0.02 g/kg), COAST_CELLS (2), T_LIM (1), S_LIM (0.3)
 # ECCO (V4r4 0.5° monthly, or another) can join as a third member once its files are on PACE.
@@ -197,26 +201,35 @@ function compare(run)
         D[("out", v, k)] = Float64.(D[("ex", v, k)] .!= 0)
     end
 
+    "Excess of the MEAN fields over months ks: run, B and G averaged first; NaN off the common cells."
+    mean_excess(v, ks) = (avg(src) = sum(F[(src, v, k)] for k in ks) ./ length(ks);
+                          ifelse.(ok, excess.(avg("run"), avg("B"), avg("G"), TOL[v]), NaN))
+
     println("\n", "="^118)
     println("$run against the reanalysis ENVELOPE: B-SOSE monthly (B) and GLORYS monthly (G), top cell 0-$(round(G.TOP, digits = 1)) m")
     println("  run-B, run-G, G-B signed means; |G-B| the spread's size; out % = cell-months where the run is beyond both by more")
-    println("  than TOL ($(TOL["T"]) °C, $(TOL["S"]) g/kg); excess = how far beyond (signed, 0 inside), averaged over all cells")
+    println("  than TOL ($(TOL["T"]) °C, $(TOL["S"]) g/kg); excess = how far beyond (signed, 0 inside), averaged over all cells.")
+    println("  MEAN FIELDS: the same on the season's (all months') mean of each field, eddies averaged out first: % of AREA")
+    println("  outside, and its excess. Monthly out % is ~2/3 by chance where eddies dominate; read the mean-field columns.")
     println("="^118)
     for (v, f) in (("T", "%+7.2f"), ("S", "%+7.3f"))
         println("\n  $v ($(v == "T" ? "°C" : "g/kg"))")
-        @printf("  %-16s %-4s | %7s %7s %7s %7s | %6s %8s\n", "region", "", "run-B", "run-G", "G-B", "|G-B|", "out %", "excess")
+        @printf("  %-16s %-4s | %7s %7s %7s %7s | %6s %8s | %10s %8s\n", "region", "", "run-B", "run-G", "G-B", "|G-B|",
+                "out %", "excess", "mean out %", "excess")
         for (name, mask) in regions, s in 0:4
             ks = s == 0 ? months : [k for k in months if season(k[2]) == s]
             isempty(ks) && continue
             mq(q) = mean(wm(D[(q, v, k)], mask) for k in ks)
             spread = mean(wm(abs.(D[("GB", v, k)]), mask) for k in ks)
-            @printf("  %-16s %-4s | %s %s %s %s | %6.1f %s\n", name, s == 0 ? "all" : SEASONS[s],
+            exm = mean_excess(v, ks)
+            mout, mex = 100 * wm(Float64.(exm .!= 0), mask), wm(exm, mask)
+            @printf("  %-16s %-4s | %s %s %s %s | %6.1f %s | %10.1f %s\n", name, s == 0 ? "all" : SEASONS[s],
                     Printf.format(Printf.Format(f), mq("rB")), Printf.format(Printf.Format(f), mq("rG")),
                     Printf.format(Printf.Format(f), mq("GB")), Printf.format(Printf.Format(replace(f, "+" => "")), spread),
-                    100 * mq("out"), Printf.format(Printf.Format(f * " "), mq("ex")))
+                    100 * mq("out"), Printf.format(Printf.Format(f * " "), mq("ex")), mout, Printf.format(Printf.Format(f * " "), mex))
             if s == 0
                 key = replace(name, " " => "_")
-                score(run, "1.6", "env_out_$(v)_$key", 100 * mq("out")); score(run, "1.6", "env_excess_$(v)_$key", mq("ex"))
+                score(run, "1.6", "env_out_$(v)_$key", mout); score(run, "1.6", "env_excess_$(v)_$key", mex)
             end
         end
     end
@@ -230,12 +243,13 @@ function compare(run)
     fig = Figure(size = (1500, 300 * length(rows) + 80), fontsize = 12)
     Label(fig[0, 1:4], "$run against B-SOSE and GLORYS, surface 0-$(round(G.TOP, digits = 1)) m, $(label(first(months)))..$(label(last(months)))"; font = :bold)
     for (r, (title, v, ks)) in enumerate(rows), (c, (q, what)) in enumerate((("rB", "run − B-SOSE"), ("GB", "GLORYS − B-SOSE"),
-                                                                            ("ex", "outside both (excess)")))
+                                                                            ("ex", "mean outside both (excess)")))
         ax = Axis(fig[r, c]; title = "$title: $what", aspect = DataAspect(), xticklabelsvisible = r == length(rows))
-        hm = heatmap!(ax, G.λc, G.φc, tm(q, v, ks); colormap = :balance, colorrange = (-LIM[v], LIM[v]), nan_color = :gray80)
+        hm = heatmap!(ax, G.λc, G.φc, q == "ex" ? mean_excess(v, ks) : tm(q, v, ks); colormap = :balance,
+                      colorrange = (-LIM[v], LIM[v]), nan_color = :gray80)
         c == 3 && Colorbar(fig[r, 4], hm; label = v == "T" ? "°C" : "g/kg", height = Relative(0.8))
     end
-    Label(fig[length(rows) + 1, 1:4], "excess: the run minus the nearer edge of [min(B, G), max(B, G)] where beyond it by more than " *
+    Label(fig[length(rows) + 1, 1:4], "excess (of the period's mean fields): the run minus the nearer edge of [min(B, G), max(B, G)] where beyond it by more than " *
           "TOL, else 0 (white). Red there: warmer/saltier than BOTH reanalyses; blue: colder/fresher than both.", fontsize = 11)
     out = joinpath(OUTDIR, "reanalyses_$(run).png")
     save(out, fig); @info "wrote $out"
