@@ -25,11 +25,22 @@
 #
 # PRINTS per band and season (DJF, MAM, JJA, SON): profiles, no-cross %, medians of obs (ours, the file's) and of
 # each model at the same profiles, and the median of model/obs per profile. Then DJF by month for part A.
+#
+# SURFACE T AND S (added 2026-12-16), the same profiles: obs = the mean over 0-SURF_DP dbar (needing a valid level in
+# the top SURF_DP/2), against B-SOSE's top cell (0-10 m): A its monthly mean, B its 5-day record; and in B the run's
+# DAILY _surface.nc snapshot nearest the profile (within 12 h; top cell 0-4.2 m), its nearest wet cell. Per band and
+# season: profiles, mean obs, mean (model - obs) and its rms, every column on the SAME profiles. A profile is an
+# instant and B-SOSE holds Argo through the adjoint, so its rms is not a fair target for a free run (eddies, memory
+# eddy noise); the MEAN by band is. If the file's salinity is absolute (asal) it is turned into practical salinity
+# (SP = SA x 35/35.16504); conservative temperature (ctemp) is used as is (within ~0.05 °C of θ at the surface).
+# SCORE (row 1.6): spira_d{T,S}_surf_{70-60S,60-45S}, the run's mean bias over the span, with B-SOSE 5-day's as _BSOSE.
+# WRITES OUTDIR/spira_surface_<RUN>.png: monthly mean model - obs per band, T and S, run and B-SOSE 5-day.
 # WRITES OUTDIR/spira_mld[_<RUN>].png: per band, monthly medians, obs against B-SOSE (and the run).
 # LOGIN-NODE SAFE: profiles are read in runs of nearby indices, only those in the box; B-SOSE one record at a time.
 # SPIRA is fixed: /storage/scratch1/1/vnguyen480/SOWinWaRP/data/spira-hydrographic/qc_profile_ds_2dbar.nc
 # ENV: BSOSE_DIR (required), DIR (run files, .), OUTDIR
-#      (plots), BANDS (-70,-65,-60,-55,-50,-45), YEARS (2013:2021), ZMAX (1000 m, B-SOSE levels searched), MLD_DT
+#      (plots), BANDS (-70,-65,-60,-55,-50,-45), YEARS (2013:2021), ZMAX (1000 m, B-SOSE levels searched), MLD_DT,
+#      SURF_DP (10 dbar, the obs surface layer)
 # ==============================================================================================
 
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
@@ -51,6 +62,7 @@ const EDGES  = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"
 const YEARS  = eval(Meta.parse(get(ENV, "YEARS", "2013:2021")))
 const ZMAX   = parse(Float64, get(ENV, "ZMAX", "1000"))
 const BOX    = (90.0, 150.0, EDGES[1], EDGES[end])
+const SURF_DP = parse(Float64, get(ENV, "SURF_DP", "10"))
 
 f64(A) = Float64.(coalesce.(A, NaN))
 band_name(b) = @sprintf("%.0f-%.0fS", -EDGES[b], -EDGES[b+1])
@@ -105,6 +117,23 @@ function profile_mld(Tc, Sc, pres)
     return mld(reverse(Tc[1:n]), reverse(Sc[1:n]), -reverse(pres[1:n]), 1)
 end
 
+"""
+Observed surface T and S per profile: the mean over levels at or above SURF_DP dbar, NaN unless a valid level lies in
+the top SURF_DP/2. Absolute salinity becomes practical (SP = SA x 35/35.16504; the anomaly δSA is ignored).
+"""
+function obs_surface(P)
+    np = length(P.lat)
+    ks = findall(<=(SURF_DP), P.pres)
+    T, S = fill(NaN, np), fill(NaN, np)
+    for p in 1:np
+        ok = [k for k in ks if isfinite(P.T[k, p]) && isfinite(P.S[k, p])]
+        (isempty(ok) || P.pres[ok[1]] > SURF_DP / 2) && continue
+        T[p] = mean(P.T[ok, p]); S[p] = mean(P.S[ok, p])
+    end
+    lowercase(P.sv) == "asal" && (S .*= 35 / 35.16504)
+    return T, S
+end
+
 # ── B-SOSE sampled at cells, one record at a time ────────────────────────────────────────────────
 struct BGrid; XC; YC; RF; nk; jr; end
 function bsose_grid()
@@ -142,6 +171,65 @@ function bsose_mlds!(out, groups, g, tvar, svar)
     return out
 end
 
+"B-SOSE's top cell (k = 1) at (i, j) for each record of `groups`, as bsose_mlds!; land (S == 0) stays NaN."
+function bsose_surface!(outT, outS, groups, g, tvar, svar)
+    for ((tpath, spath, n), items) in groups
+        Tb = NCDataset(ds -> f64(ds[tvar(ds, tpath)][:, g.jr, 1, n]), tpath)
+        Sb = NCDataset(ds -> f64(ds[svar(ds, spath)][:, g.jr, 1, n]), spath)
+        for (p, i, j) in items
+            jj = j - first(g.jr) + 1
+            s = Sb[i, jj]
+            (s == 0 || !isfinite(s)) && continue
+            outT[p] = Tb[i, jj]; outS[p] = s
+        end
+    end
+    return outT, outS
+end
+
+"""
+The run's daily top cell nearest each profile in time (within 12 h), at its nearest cell if wet: (T, S), NaN elsewhere.
+Each record is read once, for all the profiles it holds.
+"""
+function run_surface(P, run)
+    np = length(P.lat)
+    T, S = fill(NaN, np), fill(NaN, np)
+    path = run_file(run, "surface"; dir = DIR)
+    isfile(path) || (@warn "no $path: no run surface"; return T, S)
+    NCDataset(path) do ds
+        λ, φ = f64(ds["λ_caa"][:]), f64(ds["φ_aca"][:])
+        start = DateTime(string(ds.attrib["start_date"]))
+        m = ds["inactive_nodes_ccc"]
+        wet = (ndims(m) == 3 ? m[:, :, end] : m[:, :]) .== 0
+        tt = [start + Millisecond(round(Int, 1000t)) for t in f64(ds["time"][:])]
+        byrec = Dict{Int, Vector{Int}}()
+        for p in 1:np
+            n = argmin(abs.(tt .- P.time[p]))
+            abs(tt[n] - P.time[p]) <= Hour(12) || continue
+            push!(get!(byrec, n, Int[]), p)
+        end
+        rd(v, n) = (a = ds[v]; f64(ndims(a) == 4 ? a[:, :, 1, n] : a[:, :, n]))
+        for (n, ps) in byrec
+            Tn, Sn = rd("T", n), rd("S", n)
+            for p in ps
+                i = argmin(abs.(λ .- P.lon[p])); j = argmin(abs.(φ .- P.lat[p]))
+                wet[i, j] || continue
+                T[p] = Tn[i, j]; S[p] = Sn[i, j]
+            end
+        end
+    end
+    return T, S
+end
+
+"""
+Mean obs, then per model mean (model - obs) and its rms, over the profiles in `sel` where the obs and EVERY model are
+finite. Returns (n, obs mean, [(bias, rms) per model]).
+"""
+function surface_row(sel, o, models)
+    s = [p for p in sel if isfinite(o[p]) && all(m -> isfinite(m[p]), models)]
+    isempty(s) && return 0, NaN, [(NaN, NaN) for _ in models]
+    return length(s), mean(o[s]), [(mean(m[s] .- o[s]), sqrt(mean(abs2, m[s] .- o[s]))) for m in models]
+end
+
 function main()
     P = read_profiles()
     np = length(P.lat)
@@ -163,6 +251,9 @@ function main()
     end
     bmon = bsose_mlds!(fill(NaN, np), groups, g, tvar, svar)
     @info "B-SOSE monthly sampled at $(count(isfinite, bmon)) profiles"
+    obsT, obsS = obs_surface(P)
+    bmonT, bmonS = bsose_surface!(fill(NaN, np), fill(NaN, np), groups, g, tvar, svar)
+    @info "surface: obs at $(count(isfinite, obsT)) profiles (0-$(SURF_DP) dbar), B-SOSE monthly at $(count(isfinite, bmonT))"
     have_run = !isempty(RUN)
 
     # ── report: header and part A now, before part B's slow reads ────────────────────────────
@@ -205,9 +296,24 @@ function main()
     end
     flush(stdout)
 
+    println("\n", bar)
+    println("SURFACE: Spira profiles' 0-$(Int(SURF_DP)) dbar mean against model top cells; Δ = model - obs, mean and rms over the same profiles")
+    println(bar)
+    println("\n  A. $(first(YEARS))-$(last(YEARS)), B-SOSE MONTHLY MEAN of the profile's month")
+    println("  band     season |  profiles |  obs T    ΔT  rms T |  obs S     ΔS   rms S")
+    for b in 1:nb, s in 1:4
+        sel = [p for p in 1:np if band[p] == b && season(month(P.time[p])) == s]
+        nT, oT, cT = surface_row(sel, obsT, (bmonT,)); nS, oS, cS = surface_row(sel, obsS, (bmonS,))
+        nT == 0 && continue
+        @printf("  %-8s %-6s | %9d | %6.2f %+6.2f %5.2f | %6.3f %+6.3f %6.3f\n", band_name(b), SEASONS[s], nT,
+                oT, cT[1][1], cT[1][2], oS, cS[1][1], cS[1][2])
+    end
+    flush(stdout)
+
 
     # B: the run's span
     b5, runm = fill(NaN, np), fill(NaN, np)
+    b5T, b5S, runT, runS = fill(NaN, np), fill(NaN, np), fill(NaN, np), fill(NaN, np)
     span = (DateTime(0), DateTime(0))
     if have_run
         eke = NCDataset(run_file(RUN, "eke"; dir = DIR))
@@ -243,6 +349,9 @@ function main()
             end
         end
         bsose_mlds!(b5, g5, g, tvar, svar)
+        bsose_surface!(b5T, b5S, g5, g, tvar, svar)
+        runT, runS = run_surface(P, RUN)
+        @info "surface: B-SOSE 5-day at $(count(isfinite, b5T)), $RUN daily at $(count(isfinite, runT)) profiles"
         @info "$RUN: run sampled at $(count(isfinite, runm)), B-SOSE 5-day at $(count(isfinite, b5)) profiles in $(Date(span[1])) to $(Date(span[2]))"
     end
 
@@ -262,6 +371,53 @@ function main()
             _, _, c = row(sel, (b5, bmon, runm))
             score(RUN, "4.1", "MLD_ratio_$(SEASONS[s])", c[8]); score(RUN, "4.1", "MLD_ratio_$(SEASONS[s])_BSOSE", c[6])
         end
+
+        println("\n  SURFACE B. $(Date(span[1])) to $(Date(span[2])): B-SOSE 5-day, B-SOSE monthly, $RUN daily (nearest snapshot)")
+        for (v, o, ms, f1, f2) in (("T", obsT, (b5T, bmonT, runT), "%6.2f", "%+6.2f %5.2f"),
+                                   ("S", obsS, (b5S, bmonS, runS), "%6.3f", "%+6.3f %5.3f"))
+            println("\n  $v       season |  profiles |   obs | B-SOSE 5d Δ  rms | B-SOSE mon Δ rms |    run Δ    rms")
+            for b in 1:nb, s in 1:4
+                sel = [p for p in 1:np if band[p] == b && season(month(P.time[p])) == s && span[1] < P.time[p] <= span[2]]
+                n, om, c = surface_row(sel, o, ms)
+                n == 0 && continue
+                print(rpad("  " * band_name(b), 10), rpad(SEASONS[s], 7), "| ", lpad(n, 9), " | ",
+                      Printf.format(Printf.Format(f1), om))
+                for (bias, r) in c; print(" |  ", Printf.format(Printf.Format(f2), bias, r)); end
+                println()
+            end
+        end
+        println("  (every column on the same profiles; the run's top cell is 0-4.2 m, B-SOSE's 0-10 m)")
+        # scorecard: the run's mean surface bias, pooled south and north of 60S, with B-SOSE 5-day's beside it
+        for (lo, hi) in ((-70.0, -60.0), (-60.0, -45.0)), (v, o, m5, mr) in (("T", obsT, b5T, runT), ("S", obsS, b5S, runS))
+            sel = [p for p in 1:np if lo <= P.lat[p] < hi && span[1] < P.time[p] <= span[2]]
+            n, _, c = surface_row(sel, o, (m5, mr))
+            n == 0 && continue
+            key = @sprintf("spira_d%s_surf_%.0f-%.0fS", v, -lo, -hi)
+            score(RUN, "1.6", key, c[2][1]); score(RUN, "1.6", key * "_BSOSE", c[1][1])
+        end
+
+        # figure: monthly mean model - obs per band, run and B-SOSE 5-day, same profiles
+        mkpath(OUTDIR)
+        months = [(year(d), month(d)) for d in span[1]:Month(1):span[2]]
+        bandsB = [b for b in 1:nb if any(p -> band[p] == b && span[1] < P.time[p] <= span[2], 1:np)]
+        figS = Figure(size = (1100, 230 * length(bandsB) + 60), fontsize = 12)
+        Label(figS[0, 1:2], "Surface model − Spira profiles (0-$(Int(SURF_DP)) dbar), monthly mean over the same profiles: $RUN daily and B-SOSE 5-day"; font = :bold)
+        for (r, b) in enumerate(bandsB), (c, (v, o, m5, mr)) in enumerate((("T", obsT, b5T, runT), ("S", obsS, b5S, runS)))
+            ax = Axis(figS[r, c]; title = "$(band_name(b)) Δ$v", ylabel = v == "T" ? "°C" : "g/kg",
+                      xticks = (1:length(months), [@sprintf("%02d/%02d", k[2], k[1] % 100) for k in months]), xticklabelrotation = π / 3)
+            hlines!(ax, [0.0]; color = :gray60)
+            for (m, lab, col) in ((mr, RUN, :black), (m5, "B-SOSE 5-day", :darkorange))
+                y = [begin
+                         sel = [p for p in 1:np if band[p] == b && (year(P.time[p]), month(P.time[p])) == k && span[1] < P.time[p] <= span[2]]
+                         n, _, cc = surface_row(sel, o, (m5, mr))
+                         n < 3 ? NaN : cc[m === mr ? 2 : 1][1]
+                     end for k in months]
+                scatterlines!(ax, 1:length(months), y; color = col, label = lab, markersize = 6)
+            end
+            r == 1 && c == 1 && axislegend(ax; position = :lb, labelsize = 10, backgroundcolor = (:white, 0.8))
+        end
+        outS = joinpath(OUTDIR, "spira_surface_$(RUN).png")
+        save(outS, figS); @info "wrote $outS"
     end
     println()
 

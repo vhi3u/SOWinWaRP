@@ -93,6 +93,8 @@ const TARGETS = [
     (r"^dT_\d+-\d+S$",             "|x| ≤ 0.3 °C",           (x, b) -> within(x, 0.3)),
     (r"^dS_\d+-\d+S$",             "|x| ≤ 0.05",             (x, b) -> within(x, 0.05)),
     (r"^noise_ratio_",             "≤ 1.5 (1 = eddy noise)", (x, b) -> x <= 1.5),
+    (r"^spira_dT_surf",            "|x| ≤ |B-SOSE's| + 0.1", (x, b) -> isfinite(b) && abs(x) <= abs(b) + 0.1),
+    (r"^spira_dS_surf",            "|x| ≤ |B-SOSE's| + 0.02", (x, b) -> isfinite(b) && abs(x) <= abs(b) + 0.02),
     (r"^section_dT_per_yr",        "|x| ≤ 0.05 °C/yr",       (x, b) -> within(x, 0.05)),
     (r"^dT_0-100m_band$",          "|x| ≤ 0.05 °C",          (x, b) -> within(x, 0.05)),
     (r"^dS_0-100m_band$",          "|x| ≤ 0.01",             (x, b) -> within(x, 0.01)),
