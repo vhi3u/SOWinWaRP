@@ -44,6 +44,7 @@ const RUN_REGISTRY = [
     (short = "cpl_noslip", long = "cpl_noslip",                                                             note = "cpl_mitmelt with no-slip coasts for the sea ice (every earlier nested run was free slip, whatever it said)"),
     (short = "cpl_umix", long = "cpl_umix",                                                                 note = "cpl_noslip with CATKE's momentum mixing-length coefficients x 0.5 (tracers unchanged)"),
     (short = "cpl_rheo2", long = "cpl_rheo2",                                                               note = "cpl_noslip with i156's ice strength: P* 15e3, C* 15, IceStrength (no velocity clip)"),
+    (short = "cpl_snowin", long = "cpl_snowin",                                                             note = "cpl_noslip with B-SOSE's snow at the start and at the open sides (every earlier coupled run started snowless)"),
     (short = "cpl_icenudge", long = "cpl_icenudge",                                                         note = "DIAGNOSTIC: cpl_melt with the sea ice relaxed to B-SOSE's 5-day SIarea/SIheff (1 day), salt-consistent"),
     # -- B-SOSE surface-flux (ocean-only) lineage --
     (short = "flx0",          long = "bsose_ggl_hj_pr207_bsoseflux",                                       note = "B-SOSE surface fluxes, ice load in η"),
