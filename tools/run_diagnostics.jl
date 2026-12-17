@@ -31,6 +31,7 @@ const STEPS = [
     ("front_position",           [RUN],          Pair{String,String}[]),           # 1.1 fronts, 1.2 Δη
     ("compare_eke",              [CONTROL, RUN], Pair{String,String}[]),           # 1.5 eddy energy
     ("compare_bsose",            [RUN],          Pair{String,String}[]),           # 1.6 systematic surface error, 1.7 drift, 3.2/3.5 coast
+    ("eddy_noise",               [CONTROL, RUN], Pair{String,String}[]),           # 1.6 misfit against the run-run eddy noise
     ("zonal_bias",               [RUN],          Pair{String,String}[]),           # 0.3 boundary bands, 1.7 interior
     ("compare_nsidc",            [RUN],          ["REF" => CONTROL]),   # 2.1 extent, 2.2 IIEE
     ("ice_meridional_transport", [CONTROL, RUN], Pair{String,String}[]),           # 2.4 export across 65S and 60S
@@ -91,6 +92,7 @@ const TARGETS = [
     (r"^EKE_ratio",                "0.7-1.4",                (x, b) -> between(x, 0.7, 1.4)),
     (r"^dT_\d+-\d+S$",             "|x| ≤ 0.3 °C",           (x, b) -> within(x, 0.3)),
     (r"^dS_\d+-\d+S$",             "|x| ≤ 0.05",             (x, b) -> within(x, 0.05)),
+    (r"^noise_ratio_",             "≤ 1.5 (1 = eddy noise)", (x, b) -> x <= 1.5),
     (r"^section_dT_per_yr",        "|x| ≤ 0.05 °C/yr",       (x, b) -> within(x, 0.05)),
     (r"^dT_0-100m_band$",          "|x| ≤ 0.05 °C",          (x, b) -> within(x, 0.05)),
     (r"^dS_0-100m_band$",          "|x| ≤ 0.01",             (x, b) -> within(x, 0.01)),

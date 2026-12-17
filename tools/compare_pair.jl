@@ -7,6 +7,8 @@
 #     compare_nsidc                                                                         RUN, with REF=CONTROL
 #     compare_bsose, zonal_bias, front_position                                             RUN only (the control's
 #                                                                                           were read already)
+#     eddy_noise                                                                            both: the run-run spread is
+#                                                                                           its noise floor
 # Everything they print goes to the terminal and to out/compare_<CONTROL>_vs_<RUN>.log; paste the log. Figures land
 # where each tool puts them. Ends with a line per tool: ok, or FAILED with its exit code.
 
@@ -21,6 +23,7 @@ const STEPS = [
     ("ice_meridional_transport", [CONTROL, RUN], Pair{String,String}[]),
     ("compare_nsidc",            [RUN],          ["REF" => CONTROL]),
     ("compare_bsose",            [RUN],          Pair{String,String}[]),
+    ("eddy_noise",               [CONTROL, RUN], Pair{String,String}[]),
     ("zonal_bias",               [RUN],          Pair{String,String}[]),
     ("front_position",           [RUN],          Pair{String,String}[]),
 ]
