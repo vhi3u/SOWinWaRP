@@ -7,18 +7,19 @@
 #                                                                                   # profiles every run pairs
 #
 # OBS: Spira et al. 2024 (zenodo 10258138, qc_profile_ds_2dbar.nc: Argo, MEOP seals, SOCCOM, WOD18 ship and glider
-# CTDs, QC'd, 2 dbar), the profiles in 90-150E, 70-45S inside the run's span. Surface = the mean over 0-SURF_DP dbar,
-# kept only if a valid level lies in the top SURF_DP/2. Absolute salinity (asal) becomes practical (x 35/35.16504);
+# CTDs, QC'd, 2 dbar), the profiles in 90-150E, 70-45S inside the run's span. Surface = the mean of the valid levels
+# in 0-SURF_DP dbar (any: Argo floats stop sampling at ~4-7 dbar, so requiring the top 5 dbar dropped them). Absolute salinity (asal) becomes practical (x 35/35.16504);
 # conservative temperature (ctemp) is used as is (~0.05 °C from θ at the surface).
 # MODEL: the run's DAILY _surface.nc snapshot nearest each profile (within 12 h), top cell (0-4.2 m), its nearest cell,
 # dropped if that cell is land.
-# MAP: model - obs averaged in boxes of SURF_BIN (lon, lat degrees) holding >= SURF_MIN profiles; rows are seasons
+# MAP: model - obs averaged in boxes of SURF_BIN (lon, lat degrees) holding >= SURF_MIN profiles (default 2 x 1, 1:
+# a float drifts out of a small box in a few cycles, so >= 3 per 1 x 0.5 box kept almost only the seals); rows are seasons
 # (DJF MAM JJA SON over the run's span), columns ΔT and ΔS; land grey from the run's own mask. Also all seasons
 # together. A profile is an instant and the run's eddies are its own, so read the large-scale pattern, not one box.
 # PRINTS per 5° band: profiles, mean obs, mean Δ and rms, T and S.
 # With several runs, also: per band, mean ΔT and ΔS of every run on the SAME profiles (those every run pairs).
 # WRITES OUTDIR/spira_surface_map_<RUN>.png, one per run
-# ENV: DIR (run files, .), OUTDIR (plots), SURF_DP (10), SURF_BIN (1,0.5), SURF_MIN (3), T_LIM (1.5), S_LIM (0.3)
+# ENV: DIR (run files, .), OUTDIR (plots), SURF_DP (10), SURF_BIN (2,1), SURF_MIN (1), T_LIM (1.5), S_LIM (0.3)
 # Self-contained: reads nothing of compare_spira_mld.jl (whose SURFACE tables do the same comparison by band, beside
 # B-SOSE).
 # ==============================================================================================
@@ -33,8 +34,8 @@ const SPIRA    = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data/spira-hydrograph
 const DIR      = get(ENV, "DIR", ".")
 const OUTDIR   = get(ENV, "OUTDIR", "plots")
 const SURF_DP  = parse(Float64, get(ENV, "SURF_DP", "10"))
-const BIN      = parse.(Float64, split(get(ENV, "SURF_BIN", "1,0.5"), ','))
-const SURF_MIN = parse(Int, get(ENV, "SURF_MIN", "3"))
+const BIN      = parse.(Float64, split(get(ENV, "SURF_BIN", "2,1"), ','))
+const SURF_MIN = parse(Int, get(ENV, "SURF_MIN", "1"))
 const LIM      = (parse(Float64, get(ENV, "T_LIM", "1.5")), parse(Float64, get(ENV, "S_LIM", "0.3")))
 const BOX      = (90.0, 150.0, -70.0, -45.0)
 const SEASONS  = ("DJF", "MAM", "JJA", "SON")
@@ -87,7 +88,7 @@ obs = NCDataset(SPIRA) do d
     sT, sS = fill(NaN, length(sel)), fill(NaN, length(sel))
     for p in eachindex(sel)
         ok = [k for k in ks if isfinite(T[k, p]) && isfinite(S[k, p])]
-        (isempty(ok) || pres[ok[1]] > SURF_DP / 2) && continue
+        isempty(ok) && continue
         sT[p] = mean(T[ok, p]); sS[p] = mean(S[ok, p])
     end
     lowercase(sv) == "asal" && (sS .*= 35 / 35.16504)
