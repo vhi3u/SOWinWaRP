@@ -373,7 +373,7 @@ for (r, Rr) in zip(runs, R)
     cols = (("Δ h·ℵ (m)", :balance, (-H_LIM, H_LIM)), ("Δ snow hs·ℵ (m)", :balance, (-SNOW_LIM, SNOW_LIM)),
             ("Δ ℵ", :balance, (-A_LIM, A_LIM)), ("frazil (cm/day)", :thermal, (0, FZ_MAX)),
             ("air growth (cm/day)", :balance, (-AIR_LIM, AIR_LIM)))
-    fig = Figure(size = (420length(cols) + 100, 260length(seas) + 160))
+    local fig = Figure(size = (420length(cols) + 100, 260length(seas) + 160))
     Label(fig[0, 1:length(cols)], "$(r.name) — ice, snow and concentration minus B-SOSE's; the run's frazil and air growth",
           fontsize = 18, font = :bold)
     hms = Vector{Any}(undef, length(cols))
@@ -398,5 +398,5 @@ for (r, Rr) in zip(runs, R)
           "Red in the Δ columns: the run has more. Growth rates are per cell area, season means; air growth < 0 is melt from above. Grey: land in either bathymetry.",
           fontsize = 12)
     dir = joinpath(OUTDIR, r.name); mkpath(dir)
-    p = joinpath(dir, "$(r.name)_ice_growth_check_maps.png"); save(p, fig); @info "wrote $p"
+    local p = joinpath(dir, "$(r.name)_ice_growth_check_maps.png"); save(p, fig); @info "wrote $p"
 end
