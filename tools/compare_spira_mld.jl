@@ -26,8 +26,7 @@
 # PRINTS per band and season (DJF, MAM, JJA, SON): profiles, no-cross %, medians of obs (ours, the file's) and of
 # each model at the same profiles, and the median of model/obs per profile. Then DJF by month for part A.
 #
-# SURFACE T AND S (added 2026-12-16), the same profiles: obs = the mean over 0-SURF_DP dbar (needing a valid level in
-# the top SURF_DP/2), against B-SOSE's top cell (0-10 m): A its monthly mean, B its 5-day record; and in B the run's
+# SURFACE T AND S (added 2026-12-16), the same profiles: obs = the mean of the valid levels in 0-SURF_DP dbar, against B-SOSE's top cell (0-10 m): A its monthly mean, B its 5-day record; and in B the run's
 # DAILY _surface.nc snapshot nearest the profile (within 12 h; top cell 0-4.2 m), its nearest wet cell. Per band and
 # season: profiles, mean obs, mean (model - obs) and its rms, every column on the SAME profiles. A profile is an
 # instant and B-SOSE holds Argo through the adjoint, so its rms is not a fair target for a free run (eddies, memory
@@ -118,8 +117,8 @@ function profile_mld(Tc, Sc, pres)
 end
 
 """
-Observed surface T and S per profile: the mean over levels at or above SURF_DP dbar, NaN unless a valid level lies in
-the top SURF_DP/2. Absolute salinity becomes practical (SP = SA x 35/35.16504; the anomaly δSA is ignored).
+Observed surface T and S per profile: the mean of its valid levels at or above SURF_DP dbar (any: Argo stops sampling
+at ~4-7 dbar). Absolute salinity becomes practical (SP = SA x 35/35.16504; the anomaly δSA is ignored).
 """
 function obs_surface(P)
     np = length(P.lat)
@@ -127,7 +126,7 @@ function obs_surface(P)
     T, S = fill(NaN, np), fill(NaN, np)
     for p in 1:np
         ok = [k for k in ks if isfinite(P.T[k, p]) && isfinite(P.S[k, p])]
-        (isempty(ok) || P.pres[ok[1]] > SURF_DP / 2) && continue
+        isempty(ok) && continue
         T[p] = mean(P.T[ok, p]); S[p] = mean(P.S[ok, p])
     end
     lowercase(P.sv) == "asal" && (S .*= 35 / 35.16504)
