@@ -2,8 +2,11 @@
 #
 # _SNOWIN (2026-12-17): examples/cpl_noslip.jl with ONE change, the sea ice's SNOW:
 #   1. it STARTS from B-SOSE's snow (every coupled run so far started with none: only h and ℵ were set);
-#   2. the open sides RELAX it toward B-SOSE's snow where ice flows in (NumericalEarth brings in none: its hs boundary
-#      value is 0, sea_ice_open_boundaries.jl at 6e6d5389).
+#   2. ice entering at the open sides carries B-SOSE's snow. ClimaSeaIce 0.7.4 builds the snow field with DEFAULT
+#      boundary conditions (sea_ice_model.jl: Field{Center, Center, Nothing}(grid), none passed), so no snow boundary
+#      condition reaches it, NumericalEarth's zero included: its halo copies the edge cell (zero gradient), and inflowing
+#      ice has always carried the edge cell's own snow (none at the start). So every SNOW_EDGE_EVERY iterations the edge
+#      cell of each open side gets B-SOSE's snow-to-ice ratio times the run's own h there (set_snow_edges! below).
 # B-SOSE's snow: hs (per ice area, as ClimaSeaIce's h) = r × h, with h = SIheff/SIarea the 5-day thickness the ice
 # already uses and r = SIhsnow/SIheff, B-SOSE's monthly snow-to-ice volume ratio. Each month's SIheff and SIhsnow are
 # regridded as the ice is, r is formed where the regridded SIheff > 1 cm (else 0, capped at SNOW_RATIO_MAX) and
@@ -19,7 +22,7 @@
 # ice forms fresh each year).
 # Read: tools/ice_growth_check.jl cpl_noslip cpl_snowin (snow, insulating thickness), ice_growth_budget,
 # ice_meridional_transport, the scorecard.
-# Checked at start: the run stops unless the snow's open sides hold B-SOSE's series and the start snow is non-zero.
+# Checked: the run stops if the start snow is zero, or if set_snow_edges! has not run by the first daily log.
 # ONE YEAR, 2014-03-02 to 2015-03-02, against cpl_noslip.
 #
 # The run it copies (cpl_noslip's header):
@@ -773,22 +776,8 @@ function parent_ice(ice)
     return (; h, ℵ, u, v, hs)
 end
 
-# _SNOWIN: the snow's open sides as NumericalEarth builds h's (sea_ice_open_boundaries.jl at 6e6d5389), from B-SOSE's
-# snow series instead of its zero. A caller's side wins over the nest's in merge_boundary_conditions
-# (keep_user_boundary_condition), so this replaces only the snow's sides.
-const NestedModelsModule = NumericalEarth.NestedModels
-function snow_open_boundary_conditions(ocean, hs_series)
-    grid = ocean.model.child.grid
-    bcs = Pair{Symbol, Any}[]
-    for side in keys(ocean.model.exchanger.bands)
-        dim   = NestedModelsModule.boundary_dimension(side)
-        index = NestedModelsModule.boundary_index(Center(), side, size(grid, dim))
-        along = NestedModelsModule.along_bounds(grid, hs_series.data, NestedModelsModule.tracer_location, side)
-        series = NestedModelsModule.SeaIceBoundarySeries{dim}(hs_series, index, along)
-        push!(bcs, side => ValueBoundaryCondition(series; scheme = NestedModelsModule.default_tracer_scheme()))
-    end
-    return FieldBoundaryConditions(grid, (Center(), Center(), nothing); bcs...)
-end
+# _SNOWIN: the snow's open sides are set in set_snow_edges! (after the open-boundary callback below): ClimaSeaIce 0.7.4
+# ignores any boundary condition given for the snow (header).
 
 # ClimaSeaIce PR #207's face transport over 0.7.2's (src/clima_sea_ice_pr207.jl): the swept area equals the C-grid
 # face flux. It took the coastal pile at 97E from 33 to 12 m in the GLORYS run (2Y_nested_glorys_hj_pr207).
@@ -870,18 +859,8 @@ sea_ice = nested_sea_ice_simulation(ocean, parent_sea_ice_state;
                                     advection = IncrementalRemapping(),
                                     lateral_boundary_condition = :no_slip,       # ignored in the nest (header)
                                     boundary_conditions = (u = FieldBoundaryConditions(immersed = ValueBoundaryCondition(0)),
-                                                           v = FieldBoundaryConditions(immersed = ValueBoundaryCondition(0)),
-                                                           hs = snow_open_boundary_conditions(ocean, parent_sea_ice_state.hs)),
+                                                           v = FieldBoundaryConditions(immersed = ValueBoundaryCondition(0))),
                                     dynamics = ice_dynamics)
-# _SNOWIN: every open side of the snow must hold B-SOSE's series, not NumericalEarth's zero
-let bcs = sea_ice.model.snow_thickness.boundary_conditions
-    for side in keys(ocean.model.exchanger.bands)
-        c = getproperty(bcs, side).condition
-        c isa NestedModelsModule.SeaIceBoundarySeries ||
-            error("the snow's $side side is $(typeof(c)), not B-SOSE's snow series: the merge dropped it")
-    end
-    @info "sea-ice snow: open sides relax toward B-SOSE's snow ($(join(keys(ocean.model.exchanger.bands), ", ")))"
-end
 # _NOSLIP: ClimaSeaIce must see NoSlip on the coast, and the open sides must still be NumericalEarth's inflow condition
 let U = sea_ice.model.velocities.u.boundary_conditions, V = sea_ice.model.velocities.v.boundary_conditions
     slip = NumericalEarth.SeaIces.ClimaSeaIce.Rheologies.lateral_boundary_condition(U.immersed, V.immersed)
@@ -1084,6 +1063,45 @@ function step_sea_ice_open_boundaries!(sim)
     return nothing
 end
 simulation.callbacks[:sea_ice_open_boundaries] = Callback(step_sea_ice_open_boundaries!, IterationInterval(1))
+
+# _SNOWIN 2: snow on the ice entering at the open sides (header). The snow's halo copies the edge cell, so the edge cell
+# of every open side gets B-SOSE's snow-to-ice ratio (hs/h of the parent series, where its h > 1 cm, capped at
+# SNOW_RATIO_MAX) times the run's own h there; ice moving in then carries B-SOSE's snow. Outflowing edge cells get the
+# same ratio: one cell deep, it only sets what the leaving ice takes with it.
+const SNOW_EDGE_EVERY = 10
+const OPEN_SIDES = Tuple(keys(ocean.model.exchanger.bands))
+edge_slices(side) = side === :west ? (1:1, 1:Ny) : side === :east ? (Nx:Nx, 1:Ny) :
+                    side === :south ? (1:Nx, 1:1) : (1:Nx, Ny:Ny)
+const SNOW_EDGE_CALLS = Ref(0)
+function set_snow_edges!(sim)
+    t   = Oceananigans.Units.Time(sea_ice.model.clock.time)        # not Dates.Time
+    hsB = view(interior(parent_sea_ice_state.hs[t]), :, :, 1)
+    hB  = view(interior(parent_sea_ice_state.h[t]), :, :, 1)
+    hs  = view(interior(sea_ice.model.snow_thickness), :, :, 1)
+    h   = view(interior(sea_ice.model.ice_thickness), :, :, 1)
+    for side in OPEN_SIDES
+        I, J = edge_slices(side)
+        b = view(hB, I, J)
+        view(hs, I, J) .= min.(view(hsB, I, J) ./ max.(b, 0.01), SNOW_RATIO_MAX) .* (b .> 0.01) .* view(h, I, J)
+    end
+    SNOW_EDGE_CALLS[] += 1
+    return nothing
+end
+simulation.callbacks[:snow_edges] = Callback(set_snow_edges!, IterationInterval(SNOW_EDGE_EVERY))
+
+function log_snow_edges(sim)
+    SNOW_EDGE_CALLS[] > 0 || error("_SNOWIN: set_snow_edges! never ran: ice enters the sides without B-SOSE's snow")
+    hs = top_level(sea_ice.model.snow_thickness); h = top_level(sea_ice.model.ice_thickness)
+    ℵ = top_level(sea_ice.model.ice_concentration)
+    parts = String[]
+    for side in OPEN_SIDES
+        I, J = edge_slices(side); n = length(I) * length(J)
+        push!(parts, @sprintf("%s hs·ℵ %.3f m, h·ℵ %.3f m", side, sum(hs[I, J] .* ℵ[I, J]) / n, sum(h[I, J] .* ℵ[I, J]) / n))
+    end
+    @info @sprintf("snow edges day %.1f (%d calls): ", time(sim) / 86400, SNOW_EDGE_CALLS[]) * join(parts, " | ")
+    return nothing
+end
+simulation.callbacks[:snow_edge_log] = Callback(log_snow_edges, TimeInterval(1days))
 
 # Once a day: the mean ℵ and h·ℵ just outside the west and east sides (the halo the boundary step sets). In the frozen
 # runs these never changed; here they should follow B-SOSE's seasons (little ice at 90E in March, more by winter).
