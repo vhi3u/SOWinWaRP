@@ -47,6 +47,7 @@ const RUN_REGISTRY = [
     (short = "cpl_snowin", long = "cpl_snowin",                                                             note = "cpl_noslip with B-SOSE's snow at the start and at the open sides (every earlier coupled run started snowless)"),
     (short = "cpl_lead05", long = "cpl_lead05",                                                             note = "cpl_snowin with leads closing on h0 = 0.5 m, total growth (PanArctic; ClimaSeaIce has hc 0.05)"),
     (short = "cpl_mitlead", long = "cpl_mitlead",                                                           note = "cpl_snowin with MITgcm's lead closing: d(area) = frazil growth / 0.5 m (open water only)"),
+    (short = "cpl_mitopen", long = "cpl_mitopen",                                                           note = "cpl_mitlead with MITgcm's open-water growth: air cooling beyond the piston heat becomes ice at once"),
     (short = "cpl_icenudge", long = "cpl_icenudge",                                                         note = "DIAGNOSTIC: cpl_melt with the sea ice relaxed to B-SOSE's 5-day SIarea/SIheff (1 day), salt-consistent"),
     # -- B-SOSE surface-flux (ocean-only) lineage --
     (short = "flx0",          long = "bsose_ggl_hj_pr207_bsoseflux",                                       note = "B-SOSE surface fluxes, ice load in η"),
