@@ -203,6 +203,7 @@ end
 "Daily: the rule in force, and for :open_water that the regenerated kernel ran and how much frazil it saw."
 function log_lead_closing(sim)
     LEAD_CLOSING === :total && return nothing
+    iteration(sim) == 0 && return nothing   # TimeInterval callbacks also fire at initialization, before any step
     LEAD_KERNEL_CALLS[] > 0 ||
         error("lead closing (:open_water): the regenerated thermodynamics kernel never ran: the stock rule is in force")
     Q = Array(interior(OPEN_WATER_HEAT[]))[:, :, 1]
