@@ -40,7 +40,10 @@ pkgversion(CSIPackage) == v"0.7.4" ||
 end
 end
 
-# (2) the layered kernel, regenerated from the installed source with the one line changed
+# (2) the layered kernel, regenerated from the installed source with the one line changed. The edit is a constant so
+# src/clima_sea_ice_lead_closing.jl, which regenerates the kernel again, can carry it over.
+const HIBLER_KERNEL_EDIT = "Cᵐ = ifelse(hiⁿ > zero(hiⁿ), ℵⁿ / (2 * hiⁿ), zero(hiⁿ))" =>
+                           "Cᵐ = ifelse(hiⁿ > zero(hiⁿ), one(hiⁿ) / (2 * hiⁿ), zero(hiⁿ))"
 let file = joinpath(pkgdir(CSIPackage), "src", "SeaIceThermodynamics", "thermodynamic_time_step.jl")
     src = read(file, String)
     a = findfirst("@kernel function _layered_thermodynamic_time_step!", src)
@@ -48,8 +51,7 @@ let file = joinpath(pkgdir(CSIPackage), "src", "SeaIceThermodynamics", "thermody
     b = findnext("\n#####", src, last(a))
     b === nothing && error("$file: cannot find the end of _layered_thermodynamic_time_step!")
     kernel = src[first(a):first(b)]
-    old = "Cᵐ = ifelse(hiⁿ > zero(hiⁿ), ℵⁿ / (2 * hiⁿ), zero(hiⁿ))"
-    new = "Cᵐ = ifelse(hiⁿ > zero(hiⁿ), one(hiⁿ) / (2 * hiⁿ), zero(hiⁿ))"
+    old, new = HIBLER_KERNEL_EDIT
     n = count(old, kernel)
     n == 1 || error("$file: the melt line `$old` occurs $n times in _layered_thermodynamic_time_step! (expected 1)")
     ex = Meta.parse(String(strip(replace(kernel, old => new))))   # strip: a trailing "\n" is an "extra token" to Meta.parse
