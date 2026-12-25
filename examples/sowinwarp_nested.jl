@@ -356,7 +356,7 @@ child = ocean.model.child
 # Mean sea level pressure, not surface pressure: interpolated onto coastal ocean cells, the
 # surface pressure over the Antarctic ice sheet (tens of kPa lower) acts like a sea level step of
 # several meters. NumericalEarth's docstring recommends this for ocean runs.
-era5_dir = get(ENV, "ERA5_DIR", joinpath(BDIR, "era5"))
+era5_dir = get(ENV, "ERA5_DIR", so_data_path("era5"))
 era5_region = BoundingBox(longitude = (λ₁ - 1.0, λ₂ + 1.0), latitude = (φ₁ - 1.0, φ₂ + 1.0))
 era5_dataset = ERA5YearlySingleLevel()
 era5_pressure = :mean_sea_level_pressure

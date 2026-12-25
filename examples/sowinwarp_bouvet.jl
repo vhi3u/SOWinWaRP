@@ -27,8 +27,9 @@ include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
 end
 
 run_name = "sowinwarp_bouvet_1y"
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 data_dir = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
-era5_dir = joinpath(data_dir, "era5")
+era5_dir = so_data_path("era5")
 glorys_dir = joinpath(data_dir, "glorys")
 arch = GPU()
 

@@ -29,6 +29,7 @@
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const OUTDIR    = joinpath(get(ENV, "OUTDIR", "plots"), "bsose_wind")
 const START     = DateTime(get(ENV, "START", "2014-03-01"))
@@ -126,7 +127,7 @@ end
 MU, MV = monthly(XU), monthly(XV)
 
 # ── ERA5 10 m wind on the lines, monthly (the run's own forcing files) ────────────────────────
-era5dir = joinpath(BSOSE_DIR, "era5")
+era5dir = so_data_path("era5")
 function era5_files(short)
     cand = Dict{Int, Vector{Tuple{Int, String}}}()
     for f in readdir(era5dir; join = true)

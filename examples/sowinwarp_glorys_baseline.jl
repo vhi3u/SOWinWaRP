@@ -100,7 +100,8 @@ ARCH isa GPU && !CUDA.functional() &&
     (CUDA.functional(true); error("CUDA is not functional on this node. Check the GPU allocation."))
 ARCH isa GPU && @info "Running on GPU: $(CUDA.name(CUDA.device()))"
 
-const DATA_DIR   = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # PACE; ERA5 is in era5/ here
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
+const DATA_DIR   = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # PACE; ERA5 via so_data_path
 isdir(DATA_DIR) || error("$DATA_DIR not found: this run is set up for PACE (DATA_DIR is hard-coded)")
 const GLORYS_DIR = joinpath(DATA_DIR, "glorys_monthly")
 mkpath(GLORYS_DIR)
@@ -230,7 +231,7 @@ ocean = nested_ocean_simulation(grid, GLORYSMonthly();
 child = ocean.model.child
 
 # ── atmosphere: the same ERA5 files as sowinwarp_nested.jl ────────────────────────────────────
-era5_dir = joinpath(DATA_DIR, "era5")
+era5_dir = so_data_path("era5")
 era5_region = BoundingBox(longitude = (λ₁ - 1.0, λ₂ + 1.0), latitude = (φ₁ - 1.0, φ₂ + 1.0))
 era5_dataset = ERA5YearlySingleLevel()
 era5_pressure = :mean_sea_level_pressure

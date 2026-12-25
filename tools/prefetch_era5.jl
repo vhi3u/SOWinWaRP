@@ -49,7 +49,7 @@ const ERA5_VARIABLES = (:eastward_velocity, :northward_velocity, :temperature,
 
 start_date   = DateTime(get(ENV, "START_DATE", "2014-06-01T12:00"))
 end_date     = DateTime(get(ENV, "END_DATE",   "2014-08-01T00:00"))
-era5_dir     = get(ENV, "ERA5_DIR", joinpath(get(ENV, "BSOSE_DIR", default_bsose_directory()), "era5"))
+era5_dir     = get(ENV, "ERA5_DIR", so_data_path("era5"))
 max_attempts = parse(Int, get(ENV, "MAX_ATTEMPTS", "5"))
 poll_seconds = parse(Float64, get(ENV, "CDS_POLL_SECONDS", "30"))
 

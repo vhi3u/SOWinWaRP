@@ -32,9 +32,10 @@ using NCDatasets: NCDatasets
 using NumericalEarth
 using NumericalEarth.DataWrangling: metadata_filename
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 data_dir   = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
-source_dir = get(ENV, "SOURCE_DIR", joinpath(data_dir, "ncar-era5"))
-dir        = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5"))
+source_dir = get(ENV, "SOURCE_DIR", so_data_path("ncar-era5"))
+dir        = get(ENV, "ERA5_DIR", so_data_path("era5"))
 year_range = parse.(Int, split(get(ENV, "YEARS", "2014:2016"), ':'))
 years      = isempty(ARGS) ? (first(year_range):last(year_range)) : parse.(Int, ARGS)
 

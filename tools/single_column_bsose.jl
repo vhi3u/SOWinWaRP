@@ -167,6 +167,7 @@ ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 include(joinpath(@__DIR__, "mld.jl"))          # mld, MLD_DT
 include(joinpath(@__DIR__, "era5_stress.jl"))  # era5_box_stress
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's 5-day files")
 const OUTDIR   = get(ENV, "OUTDIR", "plots")
@@ -187,7 +188,7 @@ const STRESSES = ("bsose", "era5_5day", "era5_hourly", "era5_6hourly", "era5_6ho
 const SMOOTH_DEG = parse(Float64, get(ENV, "SMOOTH_DEG", "2.0"))
 STRESS in STRESSES || error("STRESS must be one of $(join(STRESSES, ", ")), got $STRESS")
 const KAPPA_Z  = parse(Float64, get(ENV, "KAPPA_Z", "1e-5"))
-const ERA5_DIR = get(ENV, "ERA5_DIR", joinpath(get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"), "era5"))
+const ERA5_DIR = get(ENV, "ERA5_DIR", so_data_path("era5"))
 const TAG      = (STRESS == "bsose" ? "" : "_$STRESS") * (STRESS == "era5_6hourly_smooth" ? "$(SMOOTH_DEG)" : "") * (KAPPA_Z == 1e-5 ? "" : "_k$(KAPPA_Z)") *
                  (isempty(get(ENV, "RUN_HEAT", "")) ? "" : "_runheat") * get(ENV, "FIG_TAG", "")
 const RUN_HEAT = get(ENV, "RUN_HEAT", "")

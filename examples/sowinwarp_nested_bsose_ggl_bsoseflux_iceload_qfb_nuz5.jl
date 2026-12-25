@@ -96,7 +96,7 @@ const SMOKE    = false      # true: 2 days, 6-hourly output
 # u, v does not close: -2.9 Sv on the coast 0-210 m box). It renames the run, so _bsoseflux's files stay as they are.
 const FACE_FLUXES = true
 const RUN_NAME = SMOKE ? "bsose_bsoseflux_iceload_qfb_nuz5_smoke" : "bsose_ggl_hj_pr207_bsoseflux_iceload_qfb_nuz5"
-const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day files, era5/
+const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day files (ERA5: so_data_path)
 const ARCH     = GPU()
 
 # THE CLOSURE ARM. E_ALPHA scales CATKE's TKE mixing lengths (its TKE diffusivity; 1.0 is NumericalEarth's default, as
@@ -259,7 +259,7 @@ function inverse_barometer_months(first_date, last_date, era5_dir, wet)
     return times, Xs
 end
 
-const IB_TIMES, IB_X = inverse_barometer_months(start_date, end_date, joinpath(BDIR, "era5"), zb .< 0)
+const IB_TIMES, IB_X = inverse_barometer_months(start_date, end_date, so_data_path("era5"), zb .< 0)
 
 function add_inverse_barometer!(field, time)
     n = clamp(searchsortedlast(IB_TIMES, time), 1, length(IB_TIMES) - 1)

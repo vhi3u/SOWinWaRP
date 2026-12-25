@@ -81,6 +81,7 @@
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const LON = (90.0, 150.0)
 const LAT = (-70.0, -45.0)
 const ρ₀  = 1026.0
@@ -116,7 +117,7 @@ function bsose_directory()
     error("No BSOSE data directory found. Set BSOSE_DIR.")
 end
 const BDIR = bsose_directory()
-const ERA5_DIR = get(ENV, "ERA5_DIR", joinpath(BDIR, "era5"))
+const ERA5_DIR = get(ENV, "ERA5_DIR", so_data_path("era5"))
 
 bsose_path(token) = joinpath(BDIR, "$(token)_bsoseI156_2013to2024_monthly.nc")
 function require(p)

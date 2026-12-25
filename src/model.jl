@@ -828,7 +828,7 @@ end
 stepped_model = ocean.model     # what Simulation steps; replaced below if there is an atmosphere
 
 if ATMOSPHERE === :era5
-    era5_dir = get(ENV, "ERA5_DIR", joinpath(default_bsose_directory(), "era5"))
+    era5_dir = get(ENV, "ERA5_DIR", so_data_path("era5"))
     mkpath(era5_dir)
     era5_region = BoundingBox(longitude = (λ₁ - 1.0, λ₂ + 1.0), latitude = (φ₁ - 1.0, φ₂ + 1.0))
 

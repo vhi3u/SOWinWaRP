@@ -33,6 +33,7 @@
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const BSOSE_DIR   = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const OUTDIR      = joinpath(get(ENV, "OUTDIR", "plots"), "bsose_forcing")
 const START       = DateTime(get(ENV, "START", "2014-03-01"))
@@ -149,7 +150,7 @@ end
 XX = Dict(f.name => monthly(xx_band(f), f.scale) for f in FIELDS)
 
 # ── ERA5, monthly region means in display units (our runs' forcing files) ─────────────────────
-era5dir = joinpath(BSOSE_DIR, "era5")
+era5dir = so_data_path("era5")
 "year => the ERA5 file with variable `short` covering the box (the longest, if several)."
 function era5_files(short)
     cand = Dict{Int, Vector{Tuple{Int, String}}}()

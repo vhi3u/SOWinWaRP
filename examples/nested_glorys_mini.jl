@@ -31,6 +31,7 @@ using CUDA
 using Oceanostics.ProgressMessengers: TimedMessenger
 
 const RUN_NAME = "nested_glorys_mini"
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const DATA_DIR = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
 
 arch = GPU()
@@ -86,7 +87,7 @@ child = nested.child
 
 region = BoundingBox(longitude = (λ₁ - 1, λ₂ + 1), latitude = (φ₁ - 1, φ₂ + 1))
 era5 = (; dataset = ERA5YearlySingleLevel(), start_date = start_date - Hour(1), end_date = end_date + Hour(1),
-          region, dir = joinpath(DATA_DIR, "era5"))
+          region, dir = so_data_path("era5"))
 
 atmosphere = ERA5PrescribedAtmosphere(arch; era5..., pressure = :mean_sea_level_pressure)
 radiation  = ERA5PrescribedRadiation(arch; era5...)

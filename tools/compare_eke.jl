@@ -45,11 +45,12 @@ include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUNS      = isempty(ARGS) ? split(get(ENV, "RUN", ""), ',') : ARGS
 (isempty(RUNS) || isempty(first(RUNS))) && error("usage: julia --project=. tools/compare_eke.jl RUN [RUN2 ...]")
 const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
-const ERA5_DIR  = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
+const ERA5_DIR  = get(ENV, "ERA5_DIR", so_data_path("era5"))
 const DIR       = get(ENV, "DIR", ".")
 const OUTDIR    = get(ENV, "OUTDIR", "plots")
 const IB        = get(ENV, "IB", "1") != "0"

@@ -43,9 +43,10 @@ ENV["SOURCE"] = "5day"                              # B-SOSE's stress is compare
 include(joinpath(@__DIR__, "bsose_windows.jl"))   # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "era5_stress.jl"))     # neutral_cd, air_density, era5_file, era5_timevar
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's 5-day oceTAUX, oceTAUY, SIArea and Theta files")
-const ERA5_DIR = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
+const ERA5_DIR = get(ENV, "ERA5_DIR", so_data_path("era5"))
 const START    = DateTime(get(ENV, "START", "2014-06-01"))
 const STOP     = DateTime(get(ENV, "END", "2016-06-01"))
 const EDGES    = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))

@@ -51,10 +51,11 @@ include(joinpath(@__DIR__, "mld.jl"))           # mld, MLD_DT
 include(joinpath(@__DIR__, "bsose_windows.jl")) # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "model_grid.jl"))    # file_levels, file_kbot
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUN       = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly and 5-day Theta and Salt")
-const SPIRA  = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data/spira-hydrographic/qc_profile_ds_2dbar.nc"
+const SPIRA  = joinpath(so_data_path("spira-hydrographic"), "qc_profile_ds_2dbar.nc")
 const DIR    = get(ENV, "DIR", ".")
 const OUTDIR = get(ENV, "OUTDIR", "plots")
 const EDGES  = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))

@@ -35,10 +35,11 @@ using NumericalEarth.DataWrangling.GLORYS: GLORYSDaily
 
 include(joinpath(@__DIR__, "..", "src", "glorys_ncar.jl"))
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 source   = get(ENV, "GLORYS_SOURCE", joinpath(data_dir, "ncar-glorys"))
 dir      = get(ENV, "GLORYS_DIR", joinpath(data_dir, "glorys"))
-era5_dir = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5"))
+era5_dir = get(ENV, "ERA5_DIR", so_data_path("era5"))
 mkpath(dir)
 
 # MUST MATCH examples/sowinwarp_glorys_baseline.jl: the dates set which days are read, and the domain and

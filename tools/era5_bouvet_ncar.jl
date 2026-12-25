@@ -29,9 +29,10 @@ using NCDatasets: NCDatasets
 using NumericalEarth
 using NumericalEarth.DataWrangling: metadata_filename
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 data_dir   = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
-source_dir = get(ENV, "SOURCE_DIR", joinpath(data_dir, "ncar-era5-bouvet"))
-dir        = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5-bouvet"))
+source_dir = get(ENV, "SOURCE_DIR", so_data_path("ncar-era5-bouvet"))
+dir        = get(ENV, "ERA5_DIR", so_data_path("era5-bouvet"))
 
 # MUST MATCH the example: BoundingBox(grid; padding = 1) for longitude (-5, 20), latitude (-57, -50)
 region  = BoundingBox(longitude = (-6.0, 21.0), latitude = (-58.0, -49.0))

@@ -28,6 +28,7 @@ using Oceananigans.ImmersedBoundaries: immersed_peripheral_node, immersed_cell
 using NumericalEarth
 using NumericalEarth.DataWrangling
 using NCDatasets
+include(joinpath(@__DIR__, "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 using Dates
 using CFTime
 using Printf: @sprintf

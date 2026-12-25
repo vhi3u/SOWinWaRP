@@ -154,7 +154,7 @@ const SMOKE    = false      # true: 2 days, 6-hourly output
 # the sea ice at the open sides (boundary_ice_velocity below).
 # They are separate files so that no setting changes between submissions: a job reads its script when it starts.
 const RUN_NAME = SMOKE ? "bsose_icein_mitbulk_mar_iceobc2_mitconc_smoke" : "bsose_ggl_hj_pr207_icein_mitbulk_mar_iceobc2_mitconc"
-const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day ice, era5/
+const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day ice (ERA5: so_data_path)
 const ARCH     = GPU()
 
 start_date = DateTime(2014, 3, 2, 6)       # a native B-SOSE stamp: the nest looks the initial state up by exact date.
@@ -504,7 +504,7 @@ end
 
 era5 = (; dataset = ERA5YearlySingleLevel(), start_date = start_date - Hour(1), end_date = end_date + Hour(1),
           region = BoundingBox(longitude = (λ₁ - 1, λ₂ + 1), latitude = (φ₁ - 1, φ₂ + 1)),
-          dir = joinpath(BDIR, "era5"))
+          dir = so_data_path("era5"))
 
 missing_era5 = [path for name in (:eastward_velocity, :northward_velocity, :temperature, :dewpoint_temperature,
                                   :mean_sea_level_pressure, :total_precipitation, :snowfall,

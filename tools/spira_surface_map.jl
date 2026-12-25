@@ -29,8 +29,9 @@ using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUNS     = isempty(ARGS) ? ["cpl_umix"] : copy(ARGS)
-const SPIRA    = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data/spira-hydrographic/qc_profile_ds_2dbar.nc"
+const SPIRA    = joinpath(so_data_path("spira-hydrographic"), "qc_profile_ds_2dbar.nc")
 const DIR      = get(ENV, "DIR", ".")
 const OUTDIR   = get(ENV, "OUTDIR", "plots")
 const SURF_DP  = parse(Float64, get(ENV, "SURF_DP", "10"))

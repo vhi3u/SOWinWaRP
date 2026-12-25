@@ -62,6 +62,7 @@ using NCDatasets, CairoMakie, Dates, Printf, Statistics
 include(joinpath(@__DIR__, "model_grid.jl"))     # file_levels, file_kbot
 include(joinpath(@__DIR__, "score.jl"))          # score: scorecard lines
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUN        = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("usage: julia --project=. tools/front_position.jl RUN_NAME")
 const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
@@ -75,7 +76,7 @@ const STRENGTH_S = parse(Float64, get(ENV, "STRENGTH_S", "-55"))
 const STRENGTH_N = parse(Float64, get(ENV, "STRENGTH_N", "-47"))
 const MIN_DAYS   = parse(Int, get(ENV, "MIN_DAYS", "20"))
 const IB         = get(ENV, "IB", "1") != "0"
-const ERA5_DIR   = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
+const ERA5_DIR   = get(ENV, "ERA5_DIR", so_data_path("era5"))
 const RUN_IB     = get(ENV, "RUN_IB", "auto")
 RUN_IB in ("auto", "1", "0") || error("RUN_IB must be auto, 1 or 0")
 "Does the run's η carry the inverse barometer? Its writer names the ERA5 pressure forcing in the boundaries attribute."

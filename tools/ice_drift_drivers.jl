@@ -45,13 +45,14 @@ using NCDatasets, CairoMakie, Dates, Printf, Statistics
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("give the run name: julia --project=. tools/ice_drift_drivers.jl <RUN>")
 DIR       = get(ENV, "DIR", ".")
 OUTDIR    = get(ENV, "OUTDIR", "plots")
 BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
-ERA5_DIR  = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
+ERA5_DIR  = get(ENV, "ERA5_DIR", so_data_path("era5"))
 LINES     = sort(parse.(Float64, split(get(ENV, "DRIFT_LINES", "-65,-58"), ',')))
 WINTER    = parse.(Int, split(get(ENV, "WINTER", "6,7,8,9,10"), ','))
 const ρₐ = 1.225

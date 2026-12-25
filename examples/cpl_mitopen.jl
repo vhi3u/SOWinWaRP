@@ -316,7 +316,7 @@ let want = (NumericalEarth = v"0.9.5", Oceananigans = v"0.118.3", ClimaSeaIce = 
     have == want || error("this run needs $want, the checkout loads $have: run tools/pin_upgrade.jl")
     @info "packages: NumericalEarth $(have.NumericalEarth) (6e6d5389), Oceananigans $(have.Oceananigans), ClimaSeaIce $(have.ClimaSeaIce)"
 end
-const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day ice, era5/
+const BDIR     = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE, its grid.nc, the 5-day ice (ERA5: so_data_path)
 const ARCH     = GPU()
 
 start_date = DateTime(2014, 3, 2, 6)       # a native B-SOSE stamp: the nest looks the initial state up by exact date.
@@ -516,7 +516,7 @@ function inverse_barometer_months(first_date, last_date, era5_dir, wet)
     return times, Xs
 end
 
-const IB_TIMES, IB_X = inverse_barometer_months(start_date, end_date, joinpath(BDIR, "era5"), zb .< 0)
+const IB_TIMES, IB_X = inverse_barometer_months(start_date, end_date, so_data_path("era5"), zb .< 0)
 
 function add_inverse_barometer!(field, time)
     n = clamp(searchsortedlast(IB_TIMES, time), 1, length(IB_TIMES) - 1)
@@ -968,7 +968,7 @@ end
 
 era5 = (; dataset = ERA5YearlySingleLevel(), start_date = start_date - Hour(1), end_date = end_date + Hour(1),
           region = BoundingBox(longitude = (λ₁ - 1, λ₂ + 1), latitude = (φ₁ - 1, φ₂ + 1)),
-          dir = joinpath(BDIR, "era5"))
+          dir = so_data_path("era5"))
 
 missing_era5 = [path for name in (:eastward_velocity, :northward_velocity, :temperature, :dewpoint_temperature,
                                   :mean_sea_level_pressure, :total_precipitation, :snowfall,

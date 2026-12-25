@@ -56,11 +56,12 @@ ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 include(joinpath(@__DIR__, "bsose_windows.jl")) # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "model_grid.jl"))    # file_levels, file_kbot
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUNS      = copy(ARGS)
 const BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR to the directory with B-SOSE's monthly and 5-day Theta and Salt")
 # Fixed: wherever list_profiles.csv sits under data/meop (the zip unpacks to media/disk2/roquet/MEOP_public/...)
-const MEOP_ROOT = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data/meop"
+const MEOP_ROOT = so_data_path("meop")
 const MEOP = let hit = nothing
     isdir(MEOP_ROOT) || error("$MEOP_ROOT not found")
     for (d, _, fs) in walkdir(MEOP_ROOT)

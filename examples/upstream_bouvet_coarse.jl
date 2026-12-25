@@ -4,8 +4,9 @@
 
 using NumericalEarth
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 data_dir = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
-era5_dir = get(ENV, "ERA5_DIR", joinpath(data_dir, "era5-bouvet"))
+era5_dir = get(ENV, "ERA5_DIR", so_data_path("era5-bouvet"))
 
 upstream = pkgdir(NumericalEarth, "examples", "bouvet_nested_ocean_simulation.jl")
 source = read(upstream, String)

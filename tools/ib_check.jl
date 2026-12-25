@@ -26,11 +26,12 @@
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, Dates, Printf, Statistics
 
+include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUN        = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
 isempty(RUN) && error("usage: julia --project=. tools/ib_check.jl RUN_NAME")
 const BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 isempty(BSOSE_DIR) && error("set BSOSE_DIR")
-const ERA5_DIR   = get(ENV, "ERA5_DIR", joinpath(BSOSE_DIR, "era5"))
+const ERA5_DIR   = get(ENV, "ERA5_DIR", so_data_path("era5"))
 const DIR        = get(ENV, "DIR", ".")
 const SIDE_DEG   = parse(Float64, get(ENV, "SIDE_DEG", "1.0"))
 const MIN_DAYS   = parse(Int, get(ENV, "MIN_DAYS", "20"))
