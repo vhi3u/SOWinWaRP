@@ -29,13 +29,17 @@ const COASTAL_ρ₀ = 1026.0
 end
 
 """
-    coastal_freshwater_forcing(file, bottom_height; λ₁, φ₁, scaling, arch, reach = 6)
+    coastal_freshwater_forcing(file, bottom_height; λ₁, φ₁, scaling, arch, reach = 6, φ_faces = nothing)
 
 The `(; S = Forcing(...))` for `nested_ocean_simulation`, from `file` (freshwater_flux, kg m⁻² s⁻¹,
 + into the ocean, on the cell centres λ₁ + (i - 1/2)/scaling, φ₁ + (j - 1/2)/scaling). Logs the Gt/yr
 in the file, on our land, moved or zeroed, and applied.
+
+`φ_faces`: the grid's latitude faces, for a grid not uniform in latitude (B-SOSE's own, src/bsose_native_grid.jl);
+`scaling` then sets the longitude spacing only. Land flux is then spread within `reach / scaling` degrees of arc
+(the same distance as on the uniform grid), not `reach` cells.
 """
-function coastal_freshwater_forcing(file, bottom_height; λ₁, φ₁, scaling, arch, reach = 6)
+function coastal_freshwater_forcing(file, bottom_height; λ₁, φ₁, scaling, arch, reach = 6, φ_faces = nothing)
     isfile(file) || error("$file not found: make it with tools/coastal_freshwater.jl or tools/hammond_jones_freshwater.jl, " *
                           "or set COASTAL_FRESHWATER = false in the switches")
     ds = NCDataset(file)
@@ -47,11 +51,20 @@ function coastal_freshwater_forcing(file, bottom_height; λ₁, φ₁, scaling, 
     wet = Array(Oceananigans.Fields.interior(bottom_height))[:, :, 1] .< 0
     Nx, Ny = size(wet)
     λc = λ₁ .+ ((1:Nx) .- 0.5) ./ scaling
-    φc = φ₁ .+ ((1:Ny) .- 0.5) ./ scaling
-    (size(F) == (Nx, Ny) && maximum(abs, lon .- λc) < 1e-6 && maximum(abs, lat .- φc) < 1e-6) ||
-        error("$file is not on this grid ($(Nx)x$(Ny), from $(λ₁)E $(φ₁)N at 1/$(scaling) deg)")
+    stretched = φ_faces !== nothing
+    stretched && length(φ_faces) != Ny + 1 && error("φ_faces has $(length(φ_faces)) faces for $Ny rows")
+    φc = stretched ? (φ_faces[1:end-1] .+ φ_faces[2:end]) ./ 2 : φ₁ .+ ((1:Ny) .- 0.5) ./ scaling
+    tol = stretched ? 1e-4 : 1e-6
+    (size(F) == (Nx, Ny) && maximum(abs, lon .- λc) < 1e-6 && maximum(abs, lat .- φc) < tol) ||
+        error("$file is not on this grid ($(Nx)x$(Ny), from $(λ₁)E $(φ₁)N at 1/$(scaling) deg" *
+              (stretched ? ", B-SOSE's latitudes)" : ")"))
 
-    area = [(6.371e6 * deg2rad(1 / scaling))^2 * cosd(φ) for _ in λc, φ in φc]
+    area = stretched ? [6.371e6^2 * deg2rad(1 / scaling) * (sind(φ_faces[j+1]) - sind(φ_faces[j])) for _ in λc, j in 1:Ny] :
+                       [(6.371e6 * deg2rad(1 / scaling))^2 * cosd(φ) for _ in λc, φ in φc]
+    reach_deg = reach / scaling                                   # stretched: the spreading radius in degrees of arc
+    dj_max = stretched ? ceil(Int, reach_deg / minimum(diff(φ_faces))) : reach
+    near(i, j, ii, jj) = stretched ? ((λc[ii] - λc[i]) * cosd(φc[j]))^2 + (φc[jj] - φc[j])^2 <= reach_deg^2 :
+                                     ((ii - i) * cosd(φc[j]))^2 + (jj - j)^2 <= reach^2
     gt(G) = sum(G .* area) * 365.25 * 86400 / 1e12
     in_file, on_land = gt(F), gt(ifelse.(wet, 0.0, F))
 
@@ -62,9 +75,9 @@ function coastal_freshwater_forcing(file, bottom_height; λ₁, φ₁, scaling, 
         for I in CartesianIndices(F)
             (wet[I] || F[I] <= 0) && continue
             i, j = Tuple(I)
-            targets = [(ii, jj) for di in -reach:reach, dj in -reach:reach
+            targets = [(ii, jj) for di in -reach:reach, dj in -dj_max:dj_max
                        for (ii, jj) in ((i + di, j + dj),)
-                       if 1 <= ii <= Nx && 1 <= jj <= Ny && wet[ii, jj] && (di * cosd(φc[j]))^2 + dj^2 <= reach^2]
+                       if 1 <= ii <= Nx && 1 <= jj <= Ny && wet[ii, jj] && near(i, j, ii, jj)]
             if isempty(targets)
                 lost += F[I] * area[I]
             else

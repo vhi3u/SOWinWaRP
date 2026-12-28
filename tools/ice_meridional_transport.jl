@@ -80,12 +80,14 @@ ds = NCDataset(ice_path)
 Nx, Ny = length(λ), length(φ)
 start = DateTime(ds.attrib["start_date"])
 ts = g(ds["time"][:]); Nt = length(ts)
-Δλ, Δφ = λ[2] - λ[1], φ[2] - φ[1]
-φS = φ[1] - Δφ / 2
-# y-face j is the south face of cell j, at φS + (j-1)Δφ
-jm = [round(Int, (L - φS) / Δφ) + 1 for L in LINES]
-all(j -> 2 <= j <= Ny, jm) || error("a line in $LINES is outside the run's interior ($(φS) to $(φS + Ny*Δφ))")
-φm = [φS + (j - 1) * Δφ for j in jm]
+Δλ = λ[2] - λ[1]
+# y-face j is the south face of cell j: the file's own face latitudes (any spacing, B-SOSE's grid included), else
+# midway between centres
+φF = haskey(ds, "φ_afa") ? g(ds["φ_afa"][:]) :
+     vcat(1.5φ[1] - 0.5φ[2], (φ[1:end-1] .+ φ[2:end]) ./ 2, 1.5φ[end] - 0.5φ[end-1])
+jm = [argmin(abs.(φF[1:Ny] .- L)) for L in LINES]
+all(j -> 2 <= j <= Ny, jm) || error("a line in $LINES is outside the run's interior ($(φF[2]) to $(φF[Ny]))")
+φm = φF[jm]
 dxm = [R * cosd(p) * deg2rad(Δλ) for p in φm]
 rd(name, n, js) = (v = ds[name]; z(g(ndims(v) == 4 ? v[:, js, 1, n] : v[:, js, n])))
 mflux = zeros(nl, Nx, Nt); mhA = zeros(nl, Nx, Nt); mv = zeros(nl, Nx, Nt)

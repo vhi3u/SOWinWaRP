@@ -4,6 +4,7 @@
 #
 #     git clone https://github.com/DaniJonesOcean/southern_fwflux <data>/southern_fwflux    # once
 #     julia --project=. tools/hammond_jones_freshwater.jl
+#     julia --project=. tools/hammond_jones_freshwater.jl bsose        # on B-SOSE's own latitudes, for cpl_bsgrid
 #
 # THE SOURCE. Hammond & Jones (2016), Geosci. Data J. 3, 60-62, doi:10.1002/gdj3.43, made for SOSE;
 # B-SOSE prescribes melt and calving from it. runoff_NVND.bin in the repository above (also at BODC,
@@ -38,6 +39,9 @@
 #     FIELD_FILE     the field to write    (default coastal_freshwater_hj.nc)
 #     RESIDUAL_FILE  to compare against    (default coastal_freshwater_bsose.nc; skipped if absent)
 #     OUTDIR         figures               (default plots)
+#     GRID           uniform (default: the 1/6° nests) or bsose: B-SOSE i156's own Mercator latitudes over the same
+#                    box (src/bsose_native_grid.jl, faces from its monthly Vvel YG in DATA_DIR), for cpl_bsgrid;
+#                    FIELD_FILE then defaults to coastal_freshwater_hj_bsgrid.nc and the residual is not compared
 #     RUN            a run whose coast to use (default none: every cell counts)
 #     DIR            where <RUN>_surface.nc is (default .)
 # ==============================================================================
@@ -49,7 +53,9 @@ const DATA_DIR = let d = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"
     isdir(d) ? d : normpath(joinpath(@__DIR__, "..", "data"))
 end
 const HJ_FILE       = get(ENV, "HJ_FILE", joinpath(DATA_DIR, "southern_fwflux", "runoff_NVND.bin"))
-const FIELD_FILE    = get(ENV, "FIELD_FILE", "coastal_freshwater_hj.nc")
+const GRID          = lowercase(isempty(ARGS) ? get(ENV, "GRID", "uniform") : ARGS[1])   # or the first argument
+GRID in ("uniform", "bsose") || error("GRID = $GRID: uniform or bsose")
+const FIELD_FILE    = get(ENV, "FIELD_FILE", GRID == "bsose" ? "coastal_freshwater_hj_bsgrid.nc" : "coastal_freshwater_hj.nc")
 const RESIDUAL_FILE = get(ENV, "RESIDUAL_FILE", "coastal_freshwater_bsose.nc")
 const OUTDIR        = get(ENV, "OUTDIR", "plots")
 const RUN           = get(ENV, "RUN", "")
@@ -82,11 +88,19 @@ gt(F_myr, A) = sum(F_myr .* A) / 1e9          # m³ of fresh water a year = Gt/y
 
 # ── regrid conservatively onto the nest ──────────────────────────────────────────────────────
 Nx = round(Int, CHILD_SCALING * (CHILD_LON[2] - CHILD_LON[1]))
-Ny = round(Int, CHILD_SCALING * (CHILD_LAT[2] - CHILD_LAT[1]))
 λ_edges = CHILD_LON[1] .+ (0:Nx) ./ CHILD_SCALING
-φ_edges = CHILD_LAT[1] .+ (0:Ny) ./ CHILD_SCALING
 λc = CHILD_LON[1] .+ ((1:Nx) .- 0.5) ./ CHILD_SCALING
-φc = CHILD_LAT[1] .+ ((1:Ny) .- 0.5) ./ CHILD_SCALING
+if GRID == "bsose"
+    include(joinpath(@__DIR__, "..", "src", "bsose_native_grid.jl"))
+    BSG = bsose_native_latitudes(DATA_DIR; south = CHILD_LAT[1], north = CHILD_LAT[2])
+    φ_edges = BSG.faces
+    φc = (φ_edges[1:end-1] .+ φ_edges[2:end]) ./ 2          # = B-SOSE's YC to 1e-4°, what the run's loader checks
+    @info @sprintf("B-SOSE's latitudes: %d rows, faces %.4f to %.4f", length(φc), φ_edges[1], φ_edges[end])
+else
+    φ_edges = CHILD_LAT[1] .+ (0:round(Int, CHILD_SCALING * (CHILD_LAT[2] - CHILD_LAT[1]))) ./ CHILD_SCALING
+    φc = (φ_edges[1:end-1] .+ φ_edges[2:end]) ./ 2
+end
+Ny = length(φc)
 
 # W[d, s]: the fraction of destination cell d covered by source cell s, measured by `measure`
 # (longitude itself; sin(latitude) for latitude, so the weights are areas)
@@ -119,7 +133,8 @@ NCDataset(FIELD_FILE, "c") do out
     defVar(out, "freshwater_flux", F, ("lon", "lat");
            attrib = ["units" => "kg m-2 s-1", "positive" => "into the ocean",
                      "long_name" => "Antarctic ice-shelf melt, iceberg melt and runoff (Hammond & Jones 2016)"])
-    out.attrib["method"] = "Hammond & Jones (2016) runoff_NVND.bin, conservatively regridded from SOSE's 1/6 deg grid"
+    out.attrib["method"] = "Hammond & Jones (2016) runoff_NVND.bin, conservatively regridded from SOSE's 1/6 deg grid" *
+                           (GRID == "bsose" ? " onto B-SOSE i156's latitudes" : "")
     out.attrib["source"] = "https://github.com/DaniJonesOcean/southern_fwflux; doi:10.1002/gdj3.43"
     out.attrib["period"] = "multiyear mean (2010-2015), constant in time"
     out.attrib["total_Gt_per_year"] = gt(F_myr, A)
@@ -129,7 +144,9 @@ end
 
 # ── compare with the residual ────────────────────────────────────────────────────────────────
 residual = nothing
-if isfile(RESIDUAL_FILE)
+if GRID == "bsose"
+    @info "GRID = bsose: the residual field is on the uniform grid, not compared"
+elseif isfile(RESIDUAL_FILE)
     residual = NCDataset(RESIDUAL_FILE) do ds
         lon, lat = Float64.(ds["lon"][:]), Float64.(ds["lat"][:])
         (length(lon) == Nx && length(lat) == Ny && maximum(abs, lon .- λc) < 1e-6 && maximum(abs, lat .- φc) < 1e-6) ||

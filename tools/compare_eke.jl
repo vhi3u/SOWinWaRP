@@ -197,12 +197,12 @@ end
 function geostrophic(ηp, λ, φ)
     nx, ny = size(ηp)
     u = fill(NaN, nx, ny); v = fill(NaN, nx, ny)
-    Δλ, Δφ = deg2rad(λ[2] - λ[1]), deg2rad(φ[2] - φ[1])
+    Δλ = deg2rad(λ[2] - λ[1])                     # latitude: the rows' own spacing (B-SOSE's grid is not uniform)
     for j in 2:ny-1, i in 2:nx-1
         f = 2Ω * sind(φ[j])
         a, b, c, d = ηp[i+1, j], ηp[i-1, j], ηp[i, j+1], ηp[i, j-1]
         (isfinite(a) && isfinite(b) && isfinite(c) && isfinite(d)) || continue
-        u[i, j] = -(g / f) * (c - d) / (2R * Δφ)
+        u[i, j] = -(g / f) * (c - d) / (R * deg2rad(φ[j+1] - φ[j-1]))
         v[i, j] =  (g / f) * (a - b) / (2R * cosd(φ[j]) * Δλ)
     end
     return u, v

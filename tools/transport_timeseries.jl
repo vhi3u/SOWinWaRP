@@ -96,8 +96,12 @@ function run_series(run)
         window = haskey(eke.attrib, "averaging_window_seconds") ? Float64(eke.attrib["averaging_window_seconds"]) : 30 * 86400.0
         tend = f64(eke["time"][:])
         recs = findall(>(0), tend)
-        Δλ, Δφ = deg2rad(λ[2] - λ[1]), deg2rad(φ[2] - φ[1])
-        dy = fill(R_EARTH * Δφ, Ny)
+        Δλ = deg2rad(λ[2] - λ[1])
+        # row widths from the file's face latitudes (any spacing, B-SOSE's grid included), else midway between centres
+        φF = haskey(eke, "φ_afa") ? f64(eke["φ_afa"][:]) :
+             vcat(1.5φ[1] - 0.5φ[2], (φ[1:end-1] .+ φ[2:end]) ./ 2, 1.5φ[end] - 0.5φ[end-1])
+        length(φF) >= Ny + 1 || (φF = vcat(φF, 2φF[end] - φF[end-1]))   # a file holding Ny faces: add the north one
+        dy = [R_EARTH * deg2rad(φF[j+1] - φF[j]) for j in 1:Ny]
         dx(φf) = R_EARTH * Δλ * cosd(φf)
         j1 = findlast(<(EDGE), φ); j2 = j1 + 1                          # the rows either side of EDGE
         times = DateTime[]; Q = Vector{Float64}[]
