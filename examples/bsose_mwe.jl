@@ -3,8 +3,8 @@
 # SOWinWaRP (90-150E, 70-45S) on B-SOSE i156's own cells, one-way nested in B-SOSE monthly: Oceananigans ocean,
 # ClimaSeaIce sea ice, ERA5 atmosphere. One year, 2014-03-02 to 2015-03-02.
 #
-# The physics of cpl_bsgrid (examples/cpl_bsgrid.jl holds the full history) except: free-slip ice coasts (NumericalEarth's
-# default) and no B-SOSE snow (the ice starts snowless). Each piece below was either a wrong input reaching the nest or
+# The physics of cpl_mitlead (examples/cpl_mitlead.jl holds the full history) on B-SOSE's grid, except: free-slip ice
+# coasts (NumericalEarth's default) and no B-SOSE snow (the ice starts snowless). Each piece below was either a wrong input reaching the nest or
 # a MITgcm code path that ClimaSeaIce / NumericalEarth lack, and each moved a headline number:
 #   B-SOSE's grid and bathymetry, cell for cell        src/bsose_nest_grid.jl
 #   parent η without inverse barometer and ice load     src/parent_eta.jl
@@ -19,7 +19,7 @@
 #     julia --project=. tools/hammond_jones_freshwater.jl bsose
 #
 # OUTPUT in output/bsose_mwe/: _surface, _free_surface, _surface_fluxes, _sea_ice, _sea_ice_fluxes (daily) and _eke
-# (30-day full-depth means of u, v, T, S). The diagnostics queue after the run, against cpl_bsgrid.
+# (30-day full-depth means of u, v, T, S). The diagnostics queue after the run, against B-SOSE and observations.
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"   # a tool reading the output must not kill the run
 
@@ -46,7 +46,6 @@ include(joinpath(@__DIR__, "..", "src", "run_name_guard.jl"))       # guard_run_
 # ## Settings
 
 const RUN_NAME     = "bsose_mwe"
-const DIAG_CONTROL = "cpl_bsgrid"          # the diagnostics compare against this run
 const BDIR         = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE monthly, 5-day ice, grid.nc
 const ARCH         = GPU()
 const start_date   = DateTime(2014, 3, 2, 6)   # a native B-SOSE monthly stamp: the initial state is looked up by date
@@ -270,4 +269,4 @@ ocean.output_writers[:sea_ice_fluxes] =
 run!(simulation)
 
 include(joinpath(@__DIR__, "..", "src", "submit_diagnostics.jl"))
-submit_diagnostics(RUN_NAME, DIAG_CONTROL)
+submit_diagnostics(RUN_NAME)          # against B-SOSE and observations (tools/run_diagnostics.jl)

@@ -14,6 +14,23 @@
 # levels.
 # ==============================================================================
 
+"""
+Latitude faces (Ny + 1, south to north) of a run file whose centres are `φc`: the file's own `φ_afa` where it holds
+them, else midway between centres. Right on any spacing (B-SOSE's Mercator rows included), exact on a uniform grid.
+"""
+function file_latitude_faces(ds, φc)
+    Ny = length(φc)
+    if haskey(ds, "φ_afa")
+        φf = Float64.(coalesce.(ds["φ_afa"][:], NaN))
+        length(φf) == Ny + 1 && return φf
+        length(φf) == Ny && return vcat(φf, 2φc[end] - φf[end])    # a file without the north face
+    end
+    return vcat(1.5φc[1] - 0.5φc[2], (φc[1:end-1] .+ φc[2:end]) ./ 2, 1.5φc[end] - 0.5φc[end-1])
+end
+
+"Each row's cell-area weight (∝ area at fixed Δλ) from its faces: proportional to cos φ on a uniform grid."
+row_area_weights(φf) = sind.(φf[2:end]) .- sind.(φf[1:end-1])
+
 """Cell centres and faces of the vertical grid, from `z_aac`/`z_aaf` (static z) or `r_aac`/`r_aaf` (z-star)."""
 function file_levels(ds)
     for (c, f) in (("z_aac", "z_aaf"), ("r_aac", "r_aaf"))

@@ -4,7 +4,7 @@
 #
 #     git clone https://github.com/DaniJonesOcean/southern_fwflux <data>/southern_fwflux    # once
 #     julia --project=. tools/hammond_jones_freshwater.jl
-#     julia --project=. tools/hammond_jones_freshwater.jl bsose        # on B-SOSE's own latitudes, for cpl_bsgrid
+#     julia --project=. tools/hammond_jones_freshwater.jl bsose        # on B-SOSE's own latitudes, for bsose_mwe
 #
 # THE SOURCE. Hammond & Jones (2016), Geosci. Data J. 3, 60-62, doi:10.1002/gdj3.43, made for SOSE;
 # B-SOSE prescribes melt and calving from it. runoff_NVND.bin in the repository above (also at BODC,
@@ -40,7 +40,7 @@
 #     RESIDUAL_FILE  to compare against    (default coastal_freshwater_bsose.nc; skipped if absent)
 #     OUTDIR         figures               (default plots)
 #     GRID           uniform (default: the 1/6° nests) or bsose: B-SOSE i156's own Mercator latitudes over the same
-#                    box (src/bsose_native_grid.jl, faces from its monthly Vvel YG in DATA_DIR), for cpl_bsgrid;
+#                    box (src/bsose_native_grid.jl, faces from its monthly Vvel YG in DATA_DIR), for bsose_mwe;
 #                    FIELD_FILE then defaults to coastal_freshwater_hj_bsgrid.nc and the residual is not compared
 #     RUN            a run whose coast to use (default none: every cell counts)
 #     DIR            where <RUN>_surface.nc is (default .)

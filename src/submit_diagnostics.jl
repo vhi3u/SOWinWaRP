@@ -1,6 +1,6 @@
 # submit_diagnostics.jl -- at the end of a run script, queue two CPU jobs that start after this GPU job ends
 # (sbatch --dependency=afterok), through the user's own create_job.sh (it holds the account):
-#   diag_<run>     tools/run_diagnostics.jl <run> <control>    (3 h, 16G)   results in out/<run>_diagnostics/
+#   diag_<run>     tools/run_diagnostics.jl <run> [<control>]  (3 h, 16G)   results in out/<run>_diagnostics/
 #   animate_<run>  tools/run_animations.jl <run>               (2 h, 64G)   movies in animations/
 #
 #     include(joinpath(@__DIR__, "..", "src", "submit_diagnostics.jl"))
@@ -27,8 +27,8 @@ function submit_cpu_job(job, script, hours, mem, what)
     return nothing
 end
 
-function submit_diagnostics(run_name, control; animate = true)
-    submit_cpu_job("diag_$(run_name)", "tools/run_diagnostics.jl $(run_name) $(control)", 3, "16G",
+function submit_diagnostics(run_name, control = ""; animate = true)      # no control: against B-SOSE and obs only
+    submit_cpu_job("diag_$(run_name)", strip("tools/run_diagnostics.jl $(run_name) $(control)"), 3, "16G",
                    "diagnostics (out/$(run_name)_diagnostics/)")
     animate && submit_cpu_job("animate_$(run_name)", "tools/run_animations.jl $(run_name)", 2, "64G",
                               "animations (animations/$(run_name)_*.mp4)")

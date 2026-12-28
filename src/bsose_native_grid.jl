@@ -1,4 +1,4 @@
-# bsose_native_grid.jl -- B-SOSE iteration 156's own latitudes, for a nest on B-SOSE's exact grid (cpl_bsgrid).
+# bsose_native_grid.jl -- B-SOSE iteration 156's own latitudes, for a nest on B-SOSE's exact grid (bsose_mwe).
 #
 # i156 is 1/6° in longitude and Mercator-like in latitude: Δφ = Δλ cos φ, 0.057° at 70S to 0.117° at 45S, so its
 # cells are square (6.3 km at 70S, 13.1 km at 45S). Our earlier nests used a uniform 1/6° in latitude, gathering 1-3

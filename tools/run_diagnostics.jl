@@ -1,7 +1,19 @@
 # run_diagnostics.jl -- the crucial diagnostics of a run against its control, in one command (roadmap gates 0-4,
 # vault: Model Validation Roadmap.md).
 #
-#     julia --project=. tools/run_diagnostics.jl <RUN> <CONTROL>          # e.g. cpl_melt cpl_turn17_ne6e6
+#     julia --project=. tools/run_diagnostics.jl <RUN>                    # against B-SOSE and observations only
+#     julia --project=. tools/run_diagnostics.jl <RUN> <CONTROL>          # and against another run
+#
+# THE MINIMAL SET (2026-12-28), one tool per question; a fix counts when it moves (1) at the coast and (2) or (3) the
+# same way, without breaking (5) or (6):
+#   1 surface right?         compare_bsose             surface T, S, u, v maps, run - B-SOSE, monthly
+#   2 sea ice right?         compare_nsidc             extent and IIEE against NSIDC
+#   3 coastal overgrowth?    ice_meridional_transport  ice export across 65S and 60S
+#   4 column right?          compare_spira_mld         mixed-layer depth against Spira's profiles (B-SOSE alongside)
+#   5 interior drifting?     zonal_bias                T, S at depth by band, run - B-SOSE
+#   6 circulation right?     transport_timeseries, front_position   transports, slope current, ACC fronts
+#   7 coast against obs      compare_meop              the shelf against the seals (B-SOSE's shelf is too fresh)
+# Deep dives (ice_growth_budget, salt_budget, under_ice_heat, compare_eke, eddy_noise) are run by hand.
 #
 # Started on its own by a run script whose RUN_DIAGNOSTICS is true (src/submit_diagnostics.jl: a CPU job after the
 # GPU job ends); by hand it runs anywhere, the login node included.
@@ -21,29 +33,28 @@
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using Printf
 
-length(ARGS) == 2 || error("usage: julia --project=. tools/run_diagnostics.jl <RUN> <CONTROL>")
-const RUN, CONTROL = ARGS
+length(ARGS) in (1, 2) || error("usage: julia --project=. tools/run_diagnostics.jl <RUN> [<CONTROL>]")
+const RUN     = ARGS[1]
+const CONTROL = length(ARGS) == 2 ? ARGS[2] : ""
+const RUNS    = isempty(CONTROL) ? [RUN] : [CONTROL, RUN]    # for the tools that take several runs
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 
 #  tool                        arguments       environment                 roadmap rows
 const STEPS = [
-    ("transport_timeseries",     [CONTROL, RUN], Pair{String,String}[]),           # 0.2 volume, 1.4 eastward excess, 3.3 slope current
-    ("front_position",           [RUN],          Pair{String,String}[]),           # 1.1 fronts, 1.2 Δη
-    ("compare_eke",              [CONTROL, RUN], Pair{String,String}[]),           # 1.5 eddy energy
-    ("compare_bsose",            [RUN],          Pair{String,String}[]),           # 1.6 systematic surface error, 1.7 drift, 3.2/3.5 coast
-    ("eddy_noise",               [CONTROL, RUN], Pair{String,String}[]),           # 1.6 misfit against the run-run eddy noise
-    ("zonal_bias",               [RUN],          Pair{String,String}[]),           # 0.3 boundary bands, 1.7 interior
-    ("compare_nsidc",            [RUN],          ["REF" => CONTROL]),   # 2.1 extent, 2.2 IIEE
-    ("ice_meridional_transport", [CONTROL, RUN], Pair{String,String}[]),           # 2.4 export across 65S and 60S
-    ("ice_growth_budget",        [RUN],          Pair{String,String}[]),           # 2.8 what grows and melts the ice
-    ("compare_meop",             [CONTROL, RUN], Pair{String,String}[]),           # 3.1 shelf against the seals
-    ("compare_spira_mld",        [RUN],          Pair{String,String}[]),           # 4.1 mixed layer against observed profiles
+    ("compare_bsose",            [RUN],  Pair{String,String}[]),                                      # 1
+    ("compare_nsidc",            [RUN],  isempty(CONTROL) ? Pair{String,String}[] : ["REF" => CONTROL]), # 2
+    ("ice_meridional_transport", RUNS,   Pair{String,String}[]),                                      # 3
+    ("compare_spira_mld",        [RUN],  Pair{String,String}[]),                                      # 4
+    ("zonal_bias",               [RUN],  Pair{String,String}[]),                                      # 5
+    ("transport_timeseries",     RUNS,   Pair{String,String}[]),                                      # 6
+    ("front_position",           [RUN],  Pair{String,String}[]),                                      # 6
+    ("compare_meop",             RUNS,   Pair{String,String}[]),                                      # 7
 ]
 
 for (t, _, _) in STEPS
     isfile(joinpath(ROOT, "tools", "$t.jl")) || error("tools/$t.jl not found")
 end
-for r in (RUN, CONTROL)
+for r in RUNS
     isfile(run_file(r, "surface"; dir = ROOT)) || error("no $(run_file(r, "surface"; dir = ROOT)): is $r finished, and its name right?")
 end
 
@@ -51,7 +62,7 @@ const LOGDIR = joinpath(ROOT, "out", "$(RUN)_diagnostics")   # not out/diag_RUN:
 mkpath(LOGDIR)
 const FIGDIR = joinpath(ROOT, "plots", RUN)                  # every tool's figures, through its OUTDIR
 mkpath(FIGDIR)
-println("diagnostics: $RUN against $CONTROL; full output in out/$(RUN)_diagnostics/, figures in plots/$(RUN)/")
+println("diagnostics: $RUN against ", isempty(CONTROL) ? "B-SOSE and observations" : CONTROL, "; full output in out/$(RUN)_diagnostics/, figures in plots/$(RUN)/")
 
 results = Tuple{String, Bool, Float64}[]
 for (tool, args, env) in STEPS
@@ -133,7 +144,7 @@ let f = joinpath(ROOT, "out", "$(CONTROL)_diagnostics", "scores.tsv")
 end
 mineD = Dict(k => v for (_, k, v) in mine)
 fmt(v) = isfinite(v) ? (abs(v) >= 100 ? @sprintf("%.0f", v) : @sprintf("%.3g", v)) : "--"
-println("\nSCORECARD  $RUN (control $CONTROL)")
+println("\nSCORECARD  $RUN", isempty(CONTROL) ? "" : " (control $CONTROL)")
 println("  ", rpad("row", 4), rpad("metric", 34), lpad("run", 9), lpad("control", 9), "   ", rpad("target", 26), "status")
 npass = nfailed = 0
 for (row, key, v) in sort(mine; by = r -> (parse.(Int, split(r[1], '.')), r[2]))
@@ -150,4 +161,4 @@ for (row, key, v) in sort(mine; by = r -> (parse.(Int, split(r[1], '.')), r[2]))
     status == "PASS" && (global npass += 1); status == "FAIL" && (global nfailed += 1)
     println("  ", rpad(row, 4), rpad(key, 34), lpad(fmt(v), 9), lpad(fmt(get(ctrl, key, NaN)), 9), "   ", rpad(ttxt, 26), status)
 end
-println("  $npass PASS, $nfailed FAIL", isempty(ctrl) ? "; no control values yet (run its diagnostics once)" : "")
+println("  $npass PASS, $nfailed FAIL", isempty(CONTROL) || !isempty(ctrl) ? "" : "; no control values yet (run its diagnostics once)")

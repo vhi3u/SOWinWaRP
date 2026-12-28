@@ -51,6 +51,7 @@
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
 using NCDatasets, CairoMakie, Printf, Statistics, Dates
 include(joinpath(@__DIR__, "score.jl"))   # score: scorecard lines
+include(joinpath(@__DIR__, "model_grid.jl"))   # file_latitude_faces
 
 const RUN       = length(ARGS) > 0 ? ARGS[1] : error("usage: julia --project=. tools/compare_nsidc.jl RUN")
 const DIR       = get(ENV, "DIR", ".")
@@ -95,16 +96,17 @@ nsidc_index(x, y) = (round(Int, (x - gx[1]) / DX) + 1, round(Int, (y - gy[1]) / 
 function run_geometry(dir, run)
     ds = NCDataset(run_file(run, "surface"; dir = dir))
     λc, φc = f64(ds["λ_caa"][:]), f64(ds["φ_aca"][:])
+    φf = file_latitude_faces(ds, φc)
     start = DateTime(string(ds.attrib["start_date"]))
     bh = ds["bottom_height"]
     wet = f64(ndims(bh) == 3 ? bh[:, :, 1] : bh[:, :]) .< 0
     close(ds)
-    return λc, φc, start, wet
+    return λc, φc, φf, start, wet
 end
-λc, φc, start, wet = run_geometry(DIR, RUN)
+λc, φc, φf, start, wet = run_geometry(DIR, RUN)
 Nx, Ny = length(λc), length(φc)
-Δλ, Δφ = λc[2] - λc[1], φc[2] - φc[1]
-λW, λE, φS, φN = λc[1] - Δλ / 2, λc[end] + Δλ / 2, φc[1] - Δφ / 2, φc[end] + Δφ / 2
+Δλ = λc[2] - λc[1]
+λW, λE, φS, φN = λc[1] - Δλ / 2, λc[end] + Δλ / 2, φf[1], φf[end]
 
 """For each cell of a lon/lat grid, its NSIDC cell (CartesianIndex) or nothing outside NSIDC's grid."""
 function placement(lons, lats)
@@ -161,7 +163,7 @@ isempty(months) && error("$RUN: no month with $MIN_DAYS days of sea-ice output")
 ref_ℵ = if isempty(REF)
     nothing
 else
-    rλ, rφ, rstart, rwet = run_geometry(REF_DIR, REF)
+    rλ, rφ, _, rstart, rwet = run_geometry(REF_DIR, REF)
     (rλ == λc && rφ == φc) || error("REF $REF is on a different grid")
     run_months(REF_DIR, REF, rstart, rwet, Prun)
 end

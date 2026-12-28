@@ -83,6 +83,8 @@ f64(A) = Float64.(coalesce.(A, NaN))
 # ── the run's grid, off its own output ────────────────────────────────────────────────────────
 ds = Dataset(SURF)
 λc, φc = f64(ds["λ_caa"][:]), f64(ds["φ_aca"][:])
+φf = file_latitude_faces(ds, φc)              # any row spacing: B-SOSE's own Mercator rows included
+const ROW_W = row_area_weights(φf)            # area weights by row
 Nx, Ny = length(λc), length(φc)
 surf_times = f64(ds["time"][:])
 start = haskey(ENV, "START") ? DateTime(ENV["START"]) :
@@ -107,10 +109,10 @@ Nz = length(zc)
 MID = section_column(SECT, Nx)
 kbot_model = size(floor_[1], 1) == 1 ? vec(floor_[1]) : floor_[1][MID, :]
 
-Δλ, Δφ = λc[2] - λc[1], φc[2] - φc[1]
+Δλ = λc[2] - λc[1]
 grid = LatitudeLongitudeGrid(CPU(); size = (Nx, Ny, Nz),
                              longitude = (λc[1] - Δλ / 2, λc[end] + Δλ / 2),
-                             latitude = (φc[1] - Δφ / 2, φc[end] + Δφ / 2),
+                             latitude = φf,
                              z = zf, halo = (7, 7, 7))
 dataset = BSOSEMonthly(iteration = 156)
 region  = bsose_region(grid)
@@ -188,18 +190,18 @@ close(dsurf); dsect === nothing || close(dsect)
 # ── statistics ────────────────────────────────────────────────────────────────────────────────
 const BANDS = [(-70.0, -65.0), (-65.0, -60.0), (-60.0, -55.0), (-55.0, -50.0), (-50.0, -45.0)]
 
-"""cos(lat)-weighted mean of f.(A) over finite cells with latitude in [lo, hi) (and levels ks for a section)."""
+"""Area-weighted mean of f.(A) over finite cells with latitude in [lo, hi) (and levels ks for a section)."""
 function wmean(A, lo, hi; f = identity, ks = nothing)
     num = den = 0.0
     if ks === nothing                                            # (Nx, Ny) surface
         for i in axes(A, 1), j in axes(A, 2)
             (lo <= φc[j] < hi && isfinite(A[i, j])) || continue
-            w = cosd(φc[j]); num += w * f(A[i, j]); den += w
+            w = ROW_W[j]; num += w * f(A[i, j]); den += w
         end
     else                                                         # (Ny, Nz) section
         for j in axes(A, 1), k in ks
             (lo <= φc[j] < hi && isfinite(A[j, k])) || continue
-            w = cosd(φc[j]); num += w * f(A[j, k]); den += w
+            w = ROW_W[j]; num += w * f(A[j, k]); den += w
         end
     end
     return den == 0 ? NaN : num / den
