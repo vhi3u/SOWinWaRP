@@ -219,11 +219,11 @@ simulation.callbacks[:progress] = Callback(progress, TimeInterval(output_interva
 
 u, v, w = child.velocities
 T, S = child.tracers.T, child.tracers.S
-metadata = Dict("run_name" => RUN_NAME, "start_date" => string(start_date), "end_date" => string(end_date),
+run_metadata = Dict("run_name" => RUN_NAME, "start_date" => string(start_date), "end_date" => string(end_date),
                 "dataset" => "BSOSE", "setup" => "examples/bsose_mwe.jl", "grid" => "B-SOSE i156 cells (Mercator latitudes)")
 writer(model, outputs, kind; schedule = TimeInterval(output_interval), extra = Dict(), kw...) =
     NetCDFWriter(model, outputs; filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_$(kind).nc"), schedule,
-                 global_attributes = merge(metadata, extra), overwrite_files = true, kw...)
+                 global_attributes = merge(run_metadata, extra), overwrite_files = true, kw...)
 daily_mean = AveragedTimeInterval(output_interval, window = output_interval)
 
 ocean.output_writers[:surface] = writer(child, (; u, v, T, S), "surface"; indices = (:, :, Nz))
