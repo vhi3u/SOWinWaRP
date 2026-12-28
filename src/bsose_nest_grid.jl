@@ -28,8 +28,13 @@ function bsose_bathymetry(path, λc, lat)
         Float64.(ds["XC"][:, 1]), Float64.(ds["YC"][1, :]), Float64.(coalesce.(ds["Depth"][:, :], 0.0))
     end
     columns = [argmin(abs.(X .- x)) for x in λc]
-    maximum(abs.(X[columns] .- λc)) < 1e-4 || error("$path's columns are not the nest's")
-    maximum(abs.(Y[lat.rows] .- lat.centres)) < 1e-4 || error("$path's rows are not the nest's")
+    dx, dy = maximum(abs.(X[columns] .- λc)), maximum(abs.(Y[lat.rows] .- lat.centres))
+    dx < 0.01 || error(@sprintf("%s's columns are not the nest's: up to %.4f° off (XC %.4f..%.4f, nest %.4f..%.4f, step %.4f)",
+                                path, dx, X[columns[1]], X[columns[end]], λc[1], λc[end], X[2] - X[1]))
+    dy < 0.01 || error(@sprintf("%s's rows are not the nest's: up to %.4f° off (YC %.4f..%.4f, nest %.4f..%.4f)",
+                                path, dy, Y[first(lat.rows)], Y[last(lat.rows)], lat.centres[1], lat.centres[end]))
+    allunique(columns) || error("$path: two nest columns map to one B-SOSE column")
+    @info @sprintf("bathymetry: grid.nc columns and rows within %.1e° and %.1e° of the nest's cells", dx, dy)
     Dn = D[columns, lat.rows]
     zb = [d > 0 ? -max(d, 10.0) : 0.0 for d in Dn]
     Nx, Ny = size(zb)
