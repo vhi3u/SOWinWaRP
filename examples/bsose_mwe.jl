@@ -83,7 +83,7 @@ set_parent_eta_correction!(start_date, end_date; bdir = BDIR, era5_dir = so_data
                            λc = g.λc, φc_halo = g.halo_φc(ETA_HALO), wet, rows = g.rows)
 
 include(joinpath(@__DIR__, "..", "src", "coastal_freshwater.jl"))
-coastal_freshwater = coastal_freshwater_forcing("coastal_freshwater_hj_bsgrid.nc", g.grid.immersed_boundary.bottom_height;
+coastal_freshwater = coastal_freshwater_forcing("coastal_freshwater_hj_bsgrid.nc", g.bottom;
                                                 λ₁ = 90.0, φ₁ = g.φf[1], scaling = 6, arch = ARCH, φ_faces = g.φf)
 
 closure = (CATKEVerticalDiffusivity(VerticallyImplicitTimeDiscretization(), Float64;

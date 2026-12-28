@@ -6,6 +6,7 @@
 #     g.Nx, g.Ny, g.Nz       360 x ~293 x 52
 #     g.λc, g.φc, g.φf       cell-centre longitudes, centre latitudes (B-SOSE's YC), face latitudes
 #     g.zb                   bottom height (Nx x Ny, negative; 0 on land)
+#     g.bottom               the same as a Field (the grid itself keeps only its array)
 #     g.rows                 B-SOSE's row indices of the nest's rows
 #     g.halo_φc(h)           B-SOSE's YC on rows 1-h:Ny+h
 #     g.areas                cell area (m²) by row
@@ -86,6 +87,6 @@ function bsose_nest_grid(bdir, arch; longitude = (90.0, 150.0), south = -70.0, n
 
     @info @sprintf("grid: B-SOSE i156 cells, %d x %d x %d, %.1f-%.1fE, faces %.4f to %.4f (rows %d-%d)",
                    Nx, Ny, Nz, longitude..., lat.faces[1], lat.faces[end], first(lat.rows), last(lat.rows))
-    return (; grid, Nx, Ny, Nz, λc, φc = lat.centres, φf = lat.faces, rows = lat.rows, zb, halo_φc = lat.halo_centres,
+    return (; grid, bottom, Nx, Ny, Nz, λc, φc = lat.centres, φf = lat.faces, rows = lat.rows, zb, halo_φc = lat.halo_centres,
               areas = lat.areas(1 / 6))
 end
