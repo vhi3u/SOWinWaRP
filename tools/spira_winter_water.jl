@@ -120,7 +120,9 @@ function bsose_columns!(B, P, keep, span)
     xc, yc, zs = NCDataset(tp0) do ds
         x = f64(ds["XC"][:]); y = f64(ds["YC"][:])
         x = ndims(x) == 1 ? x : x[:, 1]; y = ndims(y) == 1 ? y : y[1, :]
-        rc = haskey(ds, "RC") ? f64(ds["RC"][:]) : error("no RC in $tp0")
+        # level centres, positive down: RC if the file has it, else midway between the RF faces (as compare_spira_mld)
+        rf = haskey(ds, "RF") ? f64(ds["RF"][:]) : [0.0; -cumsum(f64(ds[haskey(ds, "drF") ? "drF" : "DRF"][:]))]
+        rc = haskey(ds, "RC") ? f64(ds["RC"][:]) : (rf[1:end-1] .+ rf[2:end]) ./ 2
         x, y, -rc
     end
     nk = something(findfirst(>(ZREAD), zs), length(zs))                # the first level below 400 m
