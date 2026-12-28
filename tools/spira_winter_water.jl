@@ -202,11 +202,11 @@ function main()
     @info "$(length(inspan)) profiles in the run's span $(Date(span[1])) to $(Date(span[2])); run sampled at $(count(p -> R[p].kind !== :na, inspan)), B-SOSE at $(count(p -> Bs[p].kind !== :na, inspan))"
 
     println("\n  B. $(Date(span[1])) to $(Date(span[2])): THE SAME PROFILES, obs / B-SOSE 5-day / $RUN 30-day mean")
-    println("     (only profiles every source could sample; Δ = source - obs, paired over profiles where both have WW)")
+    println("     (only profiles every source could sample and Spira's algorithm could analyse in the obs (not dry); Δ = source - obs, paired over profiles where both have WW)")
     @printf("  %-9s %-11s %-7s | %6s %5s %5s %5s | %-14s | %-14s | %5s %6s %6s\n", "band", "season", "source", "n", "%ML", "%SS",
             "%deep", "core", "thickness", "pairs", "Δcore", "Δthick")
     for s in 1:4, b in [collect(1:length(EDGES)-1); nothing]
-        sel = [p for p in inspan if seas[p] == s && (b === nothing || band[p] == b) && R[p].kind !== :na && Bs[p].kind !== :na]
+        sel = [p for p in inspan if seas[p] == s && (b === nothing || band[p] == b) && R[p].kind !== :na && Bs[p].kind !== :na && analysed(O[p])]
         isempty(sel) && continue
         for (nm, W) in (("obs", O), ("B-SOSE", Bs), (RUN, R))
             r = summary(W, sel)
@@ -239,7 +239,7 @@ function cycle_figure(P, O, Bs, R, keep, band, span)
             ins(p) = span[1] < P.time[p] <= span[2]
             for (W, lab2, col, mk) in ((O, "obs, run span", :black, :circle), (Bs, "B-SOSE 5-day", :darkorange, :rect), (R, RUN, :crimson, :diamond))
                 y = [begin
-                         v = [f(W[p]) for p in keep if band[p] == b && mo(p) == m && ins(p) && iswW(W[p]) && R[p].kind !== :na && Bs[p].kind !== :na]
+                         v = [f(W[p]) for p in keep if band[p] == b && mo(p) == m && ins(p) && iswW(W[p]) && R[p].kind !== :na && Bs[p].kind !== :na && analysed(O[p])]
                          length(v) < 3 ? NaN : mean(v)
                      end for m in 1:12]
                 scatterlines!(ax, 1:12, y; color = col, marker = mk, markersize = 7, label = lab2)
@@ -257,7 +257,7 @@ function hist_figure(O, Bs, R, inspan, seas)
     edges = 0:10:300
     for s in 1:4, (c, (f, lab)) in enumerate(((w -> w.core, "core depth (dbar)"), (w -> w.thickness, "thickness (dbar)")))
         ax = Axis(fig[s, c]; title = "$(SEASONS[s]): $lab", ylabel = "fraction of WW profiles")
-        sel = [p for p in inspan if seas[p] == s && R[p].kind !== :na && Bs[p].kind !== :na]
+        sel = [p for p in inspan if seas[p] == s && R[p].kind !== :na && Bs[p].kind !== :na && analysed(O[p])]
         for (W, nm, col) in ((O, "obs", :black), (Bs, "B-SOSE 5-day", :darkorange), (R, RUN, :crimson))
             v = [f(W[p]) for p in sel if iswW(W[p])]
             isempty(v) && continue
