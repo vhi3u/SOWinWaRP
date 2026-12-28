@@ -133,7 +133,7 @@ end
 # ## Atmosphere and the coupled model
 
 era5 = (; dataset = ERA5YearlySingleLevel(), start_date = start_date - Hour(1), end_date = end_date + Hour(1),
-          region = BoundingBox(longitude = (89.0, 151.0), latitude = (g.φf[1] - 1, g.φf[end] + 1)),
+          region = BoundingBox(longitude = (89.0, 151.0), latitude = (-71.0, -44.0)),   # the downloaded files' box (in their names)
           dir = so_data_path("era5"))
 missing_era5 = [p for name in (:eastward_velocity, :northward_velocity, :temperature, :dewpoint_temperature,
                                :mean_sea_level_pressure, :total_precipitation, :snowfall,
