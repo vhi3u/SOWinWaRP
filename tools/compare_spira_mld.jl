@@ -50,6 +50,7 @@ ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
 include(joinpath(@__DIR__, "mld.jl"))           # mld, MLD_DT
 include(joinpath(@__DIR__, "bsose_windows.jl")) # bsose_path, bsose_data_var
 include(joinpath(@__DIR__, "model_grid.jl"))    # file_levels, file_kbot
+include(joinpath(@__DIR__, "spira_profiles.jl")) # read_spira_profiles
 
 include(joinpath(@__DIR__, "..", "src", "data_paths.jl"))   # so_data_path: ERA5, MEOP, SPIRA in project storage
 const RUN       = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
@@ -71,43 +72,8 @@ const SEASONS = ("DJF", "MAM", "JJA", "SON")
 firstkey(ds, names) = (k = findfirst(n -> haskey(ds, n), names); k === nothing ? error("none of $names in $(SPIRA)") : names[k])
 
 # ── the profiles in the box ──────────────────────────────────────────────────────────────────────
-function read_profiles()
-    isfile(SPIRA) || error("$SPIRA not found (zenodo 10258138, qc_profile_ds_2dbar.nc)")
-    NCDataset(SPIRA) do ds
-        tv, sv = firstkey(ds, ("temp", "ctemp", "TEMP")), firstkey(ds, ("psal", "asal", "PSAL"))
-        dn = dimnames(ds[tv]); length(dn) == 2 || error("$tv has dims $dn, expected (pres, n_prof)")
-        presfirst = occursin("pres", lowercase(dn[1]))
-        lon = mod.(f64(ds["lon"][:]), 360); lat = f64(ds["lat"][:]); tim = ds["time"][:]
-        pres = f64(ds["pres"][:])
-        sel = findall(n -> BOX[1] <= lon[n] <= BOX[2] && BOX[3] <= lat[n] < BOX[4] && !ismissing(tim[n]) &&
-                           year(tim[n]) in YEARS, eachindex(lat))
-        @info @sprintf("Spira: %d profiles, %d levels (%.0f-%.0f dbar); %d in 90-150E %.0f-%.0fS, %s",
-                       length(lat), length(pres), pres[1], pres[end], length(sel), -BOX[4], -BOX[3], YEARS)
-        T = fill(NaN, length(pres), length(sel)); S = similar(T)
-        # Read whole storage chunks along the profile axis, each once: a compressed chunk is decompressed in full
-        # for any read that touches it, so reading scattered runs re-decompressed the same chunks thousands of times.
-        storage, cs = chunking(ds[tv])
-        pdim = presfirst ? 2 : 1
-        cn = storage == :chunked ? cs[pdim] : 4096
-        cn * length(pres) > 5e7 && (@warn "chunks of $cn profiles are too big to hold; reading 8192 at a time (slow)"; cn = 8192)
-        @info "Spira $tv: $storage, chunks $(storage == :chunked ? Tuple(cs) : "-"); reading $cn profiles at a time"
-        nprof = size(ds[tv], pdim)
-        a, nblk, tlast = 1, 0, time()
-        while a <= length(sel)
-            c0 = (sel[a] - 1) ÷ cn * cn + 1; r = c0:min(c0 + cn - 1, nprof)
-            b = something(findlast(<=(last(r)), sel), a)
-            keep = sel[a:b] .- c0 .+ 1
-            rdv(v) = presfirst ? f64(ds[v][:, r][:, keep]) : permutedims(f64(ds[v][r, :][keep, :]))
-            T[:, a:b] = rdv(tv); S[:, a:b] = rdv(sv)
-            a = b + 1; nblk += 1
-            if time() - tlast > 60
-                @info @sprintf("  Spira read: %d/%d profiles (%d chunks)", b, length(sel), nblk); tlast = time()
-            end
-        end
-        own = haskey(ds, "mld") ? f64(ds["mld"][sel]) : fill(NaN, length(sel))
-        return (; lon = lon[sel], lat = lat[sel], time = DateTime.(tim[sel]), pres, T, S, own, tv, sv)
-    end
-end
+"The profiles in BOX for YEARS, every level, temp/psal as the file has them (tools/spira_profiles.jl)."
+read_profiles() = read_spira_profiles(SPIRA; box = BOX, years = YEARS)
 
 "MLD of one top-down profile on pressure levels: tools/mld.jl, down to its deepest valid level."
 function profile_mld(Tc, Sc, pres)
