@@ -24,7 +24,7 @@
 # the closest B-SOSE gets to an instant: read obs against B-SOSE 5-day, run against B-SOSE monthly.
 #
 # PRINTS per band and season (DJF, MAM, JJA, SON): profiles, no-cross %, medians of obs (ours, the file's) and of
-# each model at the same profiles, and the median of model/obs per profile. Then DJF by month for part A.
+# each model at the same profiles, and the median of model/obs per profile. Then DJF by month for part A, SON by month for B.
 #
 # SURFACE T AND S (added 2026-12-16), the same profiles: obs = the mean of the valid levels in 0-SURF_DP dbar, against B-SOSE's top cell (0-10 m): A its monthly mean, B its 5-day record; and in B the run's
 # DAILY _surface.nc snapshot nearest the profile (within 12 h; top cell 0-4.2 m), its nearest wet cell. Per band and
@@ -329,6 +329,16 @@ function main()
             isempty(sel) && continue
             n, nc, c = row(sel, (b5, bmon, runm))
             @printf("  %-8s %-6s | %9d %8.0f  | %s %s |  %s  %s |   %s  %s | %s  %s\n", band_name(b), SEASONS[s], n, nc,
+                    fmt(c[1]), fmt(c[2]), fmt(c[3]), fr(c[4]), fmt(c[5]), fr(c[6]), fmt(c[7]), fr(c[8]))
+        end
+        # SON split: a November-only excess is spring restratification coming late (CATKE ran 1.2-1.3x B-SOSE in Nov in
+        # the single column), an excess already in Sep-Oct is the winter deepening itself (3-D supply or stratification)
+        println("\n  B, SON by month")
+        for b in 1:nb, m in (9, 10, 11)
+            sel = [p for p in 1:np if band[p] == b && month(P.time[p]) == m && span[1] < P.time[p] <= span[2]]
+            isempty(sel) && continue
+            n, nc, c = row(sel, (b5, bmon, runm))
+            @printf("  %-8s month %2d | %9d %8.0f  | %s %s |  %s  %s |   %s  %s | %s  %s\n", band_name(b), m, n, nc,
                     fmt(c[1]), fmt(c[2]), fmt(c[3]), fr(c[4]), fmt(c[5]), fr(c[6]), fmt(c[7]), fr(c[8]))
         end
         for s in (1, 4)                                   # scorecard (tools/score.jl): DJF and SON, every band pooled
