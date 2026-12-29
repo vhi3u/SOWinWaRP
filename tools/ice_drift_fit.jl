@@ -250,6 +250,7 @@ close(ds)
 
 # ── NSIDC samples ───────────────────────────────────────────────────────────────────────────────
 O = Samples()
+O2 = Samples()                                  # the same with v reversed (orientation check, below)
 if have_obs
     eIo = [eI(λ[c[3]]) for c in ncells]; eJo = [eJ(φ[c[4]]) for c in ncells]
     for f in mfiles
@@ -275,6 +276,8 @@ if have_obs
                         h, Uw = Float64(st[1][q]), etop[st[3]][c[3], c[4]]
                     end
                     push_sample!(O, z, ComplexF64(Wd[eIo[q], eJo[q]]), Uw, h, nlat[q], ym_of(t), flags[c[3], c[4]])
+                    zr = complex(uq * cos(ax) - vq * cos(ay), uq * sin(ax) - vq * sin(ay)) / 100
+                    push_sample!(O2, zr, ComplexF64(Wd[eIo[q], eJo[q]]), Uw, h, nlat[q], ym_of(t), flags[c[3], c[4]])
                 end
             end
         end
@@ -345,7 +348,6 @@ end
 @info "B-SOSE: $(length(B.z)) iced samples"
 
 SETS = [("run", R, :royalblue), ("B-SOSE", B, :black)]
-have_obs && push!(SETS, ("NSIDC", O, :darkorange))
 months = sort(unique(vcat(R.ym, B.ym)))
 
 # ── A. wind factor and turning ──────────────────────────────────────────────────────────────────
@@ -360,6 +362,24 @@ function regress(S, idx)
     return (; n, F, c, R2 = 1 - sum(abs2, z .- (F .* W .+ c)) / sum(abs2, z .- zm))
 end
 winter = [m for m in months if m[2] in WINTER]
+# NSIDC orientation, decided by the data: as documented (u along +x, v along +y), or v reversed (toward -y, as a row
+# flip in the netCDF without flipping v would leave it). A reflection cannot be fitted by the rotation F, so the wrong
+# one fits the wind badly (2014 first pass: |F| 0.5 %, R² 0.16 where the run and B-SOSE give 2.4-3.6 % and 0.7-0.8).
+if have_obs
+    qi, qr = regress(O, sel(O, 3, winter)), regress(O2, sel(O2, 3, winter))
+    println(@sprintf("\nNSIDC u, v orientation, winter, all ice: as documented |F| %.2f%% θ %.0f° R² %.2f | v reversed |F| %.2f%% θ %.0f° R² %.2f",
+                     100abs(qi.F), rad2deg(angle(qi.F)), qi.R2, 100abs(qr.F), rad2deg(angle(qr.F)), qr.R2))
+    if qr.R2 > qi.R2 + 0.05
+        @warn "NSIDC: v reversed fits the wind far better, so the file's v points toward decreasing y: using it"
+        global O = O2
+    end
+    θc = rad2deg(angle(regress(O, sel(O, 3, winter)).F))
+    if !(-90 < θc < 90)
+        @warn @sprintf("NSIDC drift sits %.0f° from the wind: u and v both reversed, flipping them", θc)
+        O.z .= .-O.z
+    end
+    push!(SETS, ("NSIDC", O, :darkorange))
+end
 REG = Dict((s, r, m) => regress(S, sel(S, r, [m])) for (s, S, _) in SETS for r in eachindex(REGIONS) for m in months)
 REGW = Dict((s, r) => regress(S, sel(S, r, winter)) for (s, S, _) in SETS for r in eachindex(REGIONS))
 pct(F) = 100abs(F); deg(F) = rad2deg(angle(F))
