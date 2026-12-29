@@ -237,7 +237,8 @@ fluxes = coupled_model.interfaces.net_fluxes.ocean
 ocean.output_writers[:surface_fluxes] =
     writer(child, (; heat_flux = fluxes.T, ice_salt_flux = fluxes.S, freshwater_flux = fluxes.η,
                      shortwave = coupled_model.radiation.interface_fluxes.ocean.downwelling_shortwave),
-           "surface_fluxes"; schedule = daily_mean, extra = Dict("averaging_window_seconds" => Float64(output_interval)))
+           "surface_fluxes"; schedule = daily_mean, extra = Dict("averaging_window_seconds" => Float64(output_interval),
+                                                                   "shortwave_in_heat_flux" => "no"))   # penetrating SW (asserted above)
 
 u_cc, v_cc = (@at (Center, Center, Center) u), (@at (Center, Center, Center) v)
 ocean.output_writers[:eke] =
