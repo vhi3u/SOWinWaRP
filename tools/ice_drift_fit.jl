@@ -372,10 +372,10 @@ if have_obs
     qi, qr = regress(O, sel(O, 3, winter)), regress(O2, sel(O2, 3, winter))
     println(@sprintf("\nNSIDC u, v orientation, winter, all ice: as documented |F| %.2f%% θ %.0f° R² %.2f | v reversed |F| %.2f%% θ %.0f° R² %.2f",
                      100abs(qi.F), rad2deg(angle(qi.F)), qi.R2, 100abs(qr.F), rad2deg(angle(qr.F)), qr.R2))
-    if qr.R2 > qi.R2 + 0.05
-        @warn "NSIDC: v reversed fits the wind far better, so the file's v points toward decreasing y: using it"
-        global O = O2
-    end
+    # Checked on the 2014 file (July, 90-150E): as documented, 67-64S drifts west at 4.6 cm/s and 63-60S west at 5.7;
+    # v reversed would send the coastal ice EAST at 2.1 cm/s, against the coastal current. So the documented
+    # orientation is kept whatever the fit says; a reversed fit far better is only reported.
+    qr.R2 > qi.R2 + 0.05 && @warn "NSIDC: v reversed fits the wind better; the documented orientation is kept (see the comment)"
     θc = rad2deg(angle(regress(O, sel(O, 3, winter)).F))
     if !(-90 < θc < 90)
         @warn @sprintf("NSIDC drift sits %.0f° from the wind: u and v both reversed, flipping them", θc)
