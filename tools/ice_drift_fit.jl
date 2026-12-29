@@ -254,7 +254,11 @@ if have_obs
     eIo = [eI(λ[c[3]]) for c in ncells]; eJo = [eJ(φ[c[4]]) for c in ncells]
     for f in mfiles
         NCDataset(joinpath(MOTION_DIR, f)) do d
-            tt = DateTime.(d["time"][:])
+            # the file says calendar = "julian" (it means Julian days): decoded as the Julian CALENDAR that puts every
+            # day 13 days off; read the raw day count instead
+            tu = d["time"].attrib["units"]
+            startswith(tu, "days since 1970-01-01") || error("NSIDC time units are \"$tu\", not days since 1970-01-01")
+            tt = [DateTime(1970, 1, 1) + Day(round(Int, x)) for x in d["time"].var[:]]
             for (n, t) in enumerate(tt)
                 (span[1] - Day(1) < t <= span[2]) || continue
                 Wd = get(daily, Date(t), nothing); Wd === nothing && continue
