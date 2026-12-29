@@ -60,8 +60,10 @@ const TurnedFreeDrift = StressBalanceFreeDrift{<:Any, <:TurnedIceOceanStress}
     free_drift_v(i, j, k, grid, StressBalanceFreeDrift(f.top_momentum_stress, f.bottom_momentum_stress.inner), clock, fields)
 
 "NumericalEarth's stock sea-ice dynamics (no grounding) with its ice-ocean stress turned by `angle` degrees."
-function turned_ice_dynamics(grid, ocean; angle = 17.0)
-    d = NumericalEarth.SeaIces.sea_ice_dynamics(grid, ocean; basal_stress = nothing)
+function turned_ice_dynamics(grid, ocean; angle = 17.0, rheology = nothing)
+    # rheology = nothing keeps NumericalEarth's default (as every run before bsose_num)
+    d = isnothing(rheology) ? NumericalEarth.SeaIces.sea_ice_dynamics(grid, ocean; basal_stress = nothing) :
+                              NumericalEarth.SeaIces.sea_ice_dynamics(grid, ocean; basal_stress = nothing, rheology)
     d.external_momentum_stresses.bottom isa SemiImplicitStress ||
         error("the stock ice-ocean stress is not a SemiImplicitStress: recheck the turning against NumericalEarth")
     FT = eltype(grid)
