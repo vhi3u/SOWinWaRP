@@ -390,7 +390,7 @@ function main()
     # ── figure: monthly medians per band, part A ─────────────────────────────────────────────
     mkpath(OUTDIR)
     bands = [b for b in 1:nb if any(==(b), band)]
-    fig = Figure(size = (1000, 240 * length(bands) + 60), fontsize = 13)
+    fig = Figure(size = (have_run ? 1900 : 1000, 240 * length(bands) + 60), fontsize = 13)
     Label(fig[0, 1], "Mixed layer depth: Spira profiles against B-SOSE monthly at the same profiles, $(first(YEARS))-$(last(YEARS))"; font = :bold)
     for (r, b) in enumerate(bands)
         ax = Axis(fig[r, 1]; title = band_name(b), ylabel = "m", xticks = (1:12, [monthabbr(m) for m in 1:12]), yreversed = true)
@@ -399,6 +399,23 @@ function main()
             lines!(ax, 1:12, y; color = col, linestyle = ls, linewidth = 2, label = lab)
         end
         r == 1 && axislegend(ax; position = :lb, backgroundcolor = (:white, 0.8))
+    end
+    # second column: the run's span month by month, obs, B-SOSE 5-day and the run on the same profiles (part B's sets)
+    if have_run
+        Label(fig[0, 2], "$RUN's span, $(Date(span[1])) to $(Date(span[2])): obs, B-SOSE 5-day and the run's 30-day mean at the same profiles"; font = :bold)
+        rmonths = [(year(d), month(d)) for d in span[1]:Month(1):span[2]]
+        for (r, b) in enumerate(bands)
+            ax = Axis(fig[r, 2]; title = "$(band_name(b)), $RUN's span", ylabel = "m", yreversed = true,
+                      xticks = (1:length(rmonths), [@sprintf("%02d/%02d", k[2], k[1] % 100) for k in rmonths]), xticklabelrotation = π / 3)
+            sets = [[p for p in 1:np if band[p] == b && (year(P.time[p]), month(P.time[p])) == k && span[1] < P.time[p] <= span[2] &&
+                     isfinite(obs[p]) && isfinite(b5[p]) && isfinite(runm[p])] for k in rmonths]
+            for (v, lab, col, ls) in ((obs, "observed (Spira)", :black, :solid), (b5, "B-SOSE 5-day", :darkorange, :dash),
+                                      (runm, RUN, :royalblue, :solid))
+                y = [length(s) < 3 ? NaN : md(v[s]) for s in sets]
+                scatterlines!(ax, 1:length(rmonths), y; color = col, linestyle = ls, linewidth = 2, markersize = 6, label = lab)
+            end
+            r == 1 && axislegend(ax; position = :lb, backgroundcolor = (:white, 0.8))
+        end
     end
     out = joinpath(OUTDIR, have_run ? "spira_mld_$(RUN).png" : "spira_mld.png")
     save(out, fig); @info "wrote $out"
