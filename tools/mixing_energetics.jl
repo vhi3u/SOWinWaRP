@@ -77,6 +77,7 @@
 #     CADENCE     cadence of the SURFACE FLUX files         (default: monthly)
 #                 "monthly" | "fiveday" -- see the two-axis note below
 #     MODEL_RUN   run name, to add OUR column beside B-SOSE's   (default: none)
+#     MODEL_START its time zero      (default: the eke file's start_date, else 2014-06-01)
 #
 # TWO TIME AXES, AND WHY. `CADENCE=fiveday` reads the four surface flux tokens from the 73
 # record/year 5-day files, which is the same switch `SURFACE_CADENCE` makes in `src/model.jl`,
@@ -141,7 +142,6 @@ FIVEDAY && ITER != 156 &&
 # state still mixable by it', which is the other half and the one that separates a closure
 # problem from a state problem.
 const MODEL_RUN   = get(ENV, "MODEL_RUN", "")
-const MODEL_START = DateTime(get(ENV, "MODEL_START", "2014-06-01"))
 const MODEL_DIRS  = [get(ENV, "MODEL_DIR", ".") , "surface_tests"]
 
 # `rho_theta` from tools/mld.jl is SeawaterPolynomials' rho-prime: a density ANOMALY about
@@ -565,7 +565,12 @@ function model_required(file, target_month, lo, hi, h)
         tt    = Float64.(ds["time"][:])
         win   = haskey(ds.attrib, "averaging_window_seconds") ?
                 Float64(ds.attrib["averaging_window_seconds"]) : 30 * 86400.0
-        centres = [MODEL_START + Second(round(Int, x - win / 2)) for x in tt]
+        # MODEL_START if set, else the file's own start_date (bsose_mwe starts in March: a fixed
+        # 2014-06-01 paired every window three months off, silently), else 2014-06-01.
+        start = haskey(ENV, "MODEL_START") ? DateTime(ENV["MODEL_START"]) :
+                haskey(ds.attrib, "start_date") ? DateTime(string(ds.attrib["start_date"])) :
+                DateTime(2014, 6, 1)
+        centres = [start + Second(round(Int, x - win / 2)) for x in tt]
         gap, n = findmin(abs(Dates.value(c - target_month)) for c in centres)
         gapdays = gap / 86400_000
         if gapdays > 20

@@ -35,7 +35,7 @@
 #     BSOSE_DIR     directory holding the monthly files      (default: data)
 #     MODEL_RUN     run name; reads <run>_eke.nc             (REQUIRED)
 #     MODEL_DIR     where to look for it, then surface_tests (default: .)
-#     MODEL_START   simulation time zero                     (default: 2014-06-01)
+#     MODEL_START   simulation time zero      (default: the eke file's start_date, else 2014-06-01)
 #     START_DATE    first month to compare                   (default: 2014-06-01)
 #     END_DATE      last month to compare                    (default: 2016-06-01)
 #     ZMAX          depth to compare over, m                 (default: 600)
@@ -49,7 +49,6 @@ using NCDatasets, Dates, Printf, Statistics, CairoMakie
 const DIR    = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 const RUN    = get(ENV, "MODEL_RUN", "")
 const MDIRS  = [get(ENV, "MODEL_DIR", "."), "surface_tests"]
-const MSTART = DateTime(get(ENV, "MODEL_START", "2014-06-01"))
 const START  = DateTime(get(ENV, "START_DATE", "2014-06-01"))
 const STOP   = DateTime(get(ENV, "END_DATE", "2016-06-01"))
 const ZMAX   = parse(Float64, get(ENV, "ZMAX", "600"))
@@ -144,6 +143,12 @@ end
 const MT    = Float64.(mds["time"][:])
 const MWIN  = haskey(mds.attrib, "averaging_window_seconds") ?
               Float64(mds.attrib["averaging_window_seconds"]) : 30 * 86400.0
+# Time zero: MODEL_START if set, else the file's own start_date (bsose_mwe starts in March, so a
+# fixed 2014-06-01 would pair every window three months off without a warning), else 2014-06-01.
+const MSTART = haskey(ENV, "MODEL_START") ? DateTime(ENV["MODEL_START"]) :
+               haskey(mds.attrib, "start_date") ? DateTime(string(mds.attrib["start_date"])) :
+               DateTime(2014, 6, 1)
+@info "model time zero $MSTART"
 const MCEN  = [MSTART + Second(round(Int, x - MWIN / 2)) for x in MT]
 close(mds)
 const MZ = -reverse(MZ_UP)                                            # positive, surface first
