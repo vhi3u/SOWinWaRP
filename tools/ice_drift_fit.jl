@@ -32,11 +32,12 @@
 #   the run Cw 3.24e-3 (NumericalEarth sea_ice_dynamics default), θ 17°, Ca from similarity theory.
 #
 # DATA. NSIDC-0116 v4.1 yearly files icemotion_daily_sh_25km_<YYYY>0101_<YYYY>1231_v4.1.nc in MOTION_DIR (default
-# so_data_path("nsidc_icemotion")); Earthdata login, so fetched by hand. Without them parts A and B run on the run and
+# so_data_path("nsidc_icemotion") if it exists, else BSOSE_DIR); Earthdata login, so fetched by hand. Without them parts A and B run on the run and
 # B-SOSE only. u, v there are along the grid's x and y: the tool turns them to east and north from the file's own
 # latitude, longitude and x, y coordinates, and checks the axes are perpendicular. CHECK: NSIDC's θ should come out
 # 10-40° left of the wind; a warning is printed if it does not (the rotation would be wrong). Passive-microwave drift
-# is least reliable within ~50 km of the coast and at the ice edge.
+# is least reliable within ~50 km of the coast and at the ice edge. Vectors whose icemotion_error_estimate is 1000 or more
+# (no input vector within 1250 km: pure interpolation) are dropped.
 #
 # WRITES OUTDIR/<RUN>_ice_drift_fit.png: per region, |F| and θ by month (run, B-SOSE, NSIDC), and the winter
 # free-drift northward velocity and rms error against NSIDC (or the run) as functions of Ca, one line per (Cw, θ).
@@ -58,7 +59,8 @@ DIR        = get(ENV, "DIR", ".")
 OUTDIR     = get(ENV, "OUTDIR", "plots")
 BSOSE_DIR  = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
 ERA5_DIR   = get(ENV, "ERA5_DIR", so_data_path("era5"))
-MOTION_DIR = get(ENV, "MOTION_DIR", so_data_path("nsidc_icemotion"))
+MOTION_DIR = get(ENV, "MOTION_DIR",
+                 isdir(so_data_path("nsidc_icemotion")) ? so_data_path("nsidc_icemotion") : BSOSE_DIR)
 WINTER     = parse.(Int, split(get(ENV, "WINTER", "6,7,8,9,10"), ','))
 STRIDE     = parse(Int, get(ENV, "STRIDE", "4"))
 ICE_NORTH  = parse(Float64, get(ENV, "ICE_NORTH", "-55"))
@@ -258,9 +260,10 @@ if have_obs
                 Wd = get(daily, Date(t), nothing); Wd === nothing && continue
                 st = get(nstate, Date(t), nothing)
                 u, v = g(d["u"][:, :, n]), g(d["v"][:, :, n])
+                err = g(d["icemotion_error_estimate"][:, :, n])
                 for (q, c) in enumerate(ncells)
                     uq, vq = u[c[1], c[2]], v[c[1], c[2]]
-                    (isfinite(uq) && isfinite(vq) && abs(uq) < 200 && abs(vq) < 200) || continue
+                    (isfinite(uq) && isfinite(vq) && abs(uq) < 200 && abs(vq) < 200 && err[c[1], c[2]] < 1000) || continue
                     ax, ay = axang[q]
                     z = complex(uq * cos(ax) + vq * cos(ay), uq * sin(ax) + vq * sin(ay)) / 100
                     h, Uw = NaN, complex(NaN, NaN)
