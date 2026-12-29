@@ -251,6 +251,7 @@ close(ds)
 # ── NSIDC samples ───────────────────────────────────────────────────────────────────────────────
 O = Samples()
 O2 = Samples()                                  # the same with v reversed (orientation check, below)
+const NZERO = Ref(0)                            # NSIDC vectors dropped for being exactly zero
 if have_obs
     eIo = [eI(λ[c[3]]) for c in ncells]; eJo = [eJ(φ[c[4]]) for c in ncells]
     for f in mfiles
@@ -269,6 +270,8 @@ if have_obs
                 for (q, c) in enumerate(ncells)
                     uq, vq = u[c[1], c[2]], v[c[1], c[2]]
                     (isfinite(uq) && isfinite(vq) && abs(uq) < 200 && abs(vq) < 200 && err[c[1], c[2]] < 1000) || continue
+                    # exact zeros: no motion retrieved (coast, marginal ice), not ice at rest; they dilute F and R²
+                    uq == 0 && vq == 0 && (NZERO[] += 1; continue)
                     ax, ay = axang[q]
                     z = complex(uq * cos(ax) + vq * cos(ay), uq * sin(ax) + vq * sin(ay)) / 100
                     h, Uw = NaN, complex(NaN, NaN)
@@ -282,7 +285,7 @@ if have_obs
             end
         end
     end
-    @info "NSIDC: $(length(O.z)) samples, $(count(isfinite, O.h)) where the run has ice (free drift)"
+    @info "NSIDC: $(length(O.z)) samples, $(count(isfinite, O.h)) where the run has ice (free drift); $(NZERO[]) exactly-zero vectors dropped"
 end
 
 # ── B-SOSE samples ──────────────────────────────────────────────────────────────────────────────
