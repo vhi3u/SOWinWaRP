@@ -88,7 +88,12 @@ const BOX    = Tuple(parse.(Float64, split(get(ENV, "BOX", "130,150,-70,-65"), "
 # run, -S F/(ρ₀ Δz) in the top cell, not part of freshwater_flux; B-SOSE's oceFWflx holds its runoff. So it is added
 # to the model's salt flux here as S_top F/ρ₀ (constant in time), from the file the run used, with a "move" file's
 # land cells spread over the wet cells within REACH cells as src/coastal_freshwater.jl does. COASTAL="" leaves it out.
-const COASTAL = get(ENV, "COASTAL", "coastal_freshwater_hj.nc")
+# Default: whichever of the uniform-grid file and the B-SOSE-grid file (_bsgrid, bsose_mwe) is on the run's grid.
+# On a stretched (Mercator) grid the spreading radius is REACH longitude cells in degrees of arc, as in
+# src/coastal_freshwater.jl with φ_faces, and the Gt/yr total uses each row's own height.
+const COASTAL_CANDIDATES = ["coastal_freshwater_hj.nc", "coastal_freshwater_hj_bsgrid.nc"]
+const COASTAL = get(ENV, "COASTAL", "")
+const COASTAL_OFF = haskey(ENV, "COASTAL") && isempty(ENV["COASTAL"])
 const REACH   = parse(Int, get(ENV, "REACH", "6"))
 const ρ₀_COASTAL = 1026.0                                # src/coastal_freshwater.jl's COASTAL_ρ₀
 mkpath(OUTDIR)
@@ -145,35 +150,61 @@ const M = let
     (; lon, lat, wet = bh .< 0, tf, ts, start, win, keep, centres, sw_in)
 end
 """The run's coastal fresh water on its grid, kg m⁻² s⁻¹ (+ into the ocean), and its total in Gt/yr."""
-function coastal_field(lon, lat, wet)
-    isempty(COASTAL) && return zeros(size(wet)), 0.0, "none (COASTAL=\"\")"
-    isfile(COASTAL) || error("$COASTAL not found; run from the repo root, set COASTAL to the file the run used, or COASTAL=\"\" for a run without one")
-    F, flon, flat, move = NCDataset(COASTAL) do d
+function read_coastal(file)
+    NCDataset(file) do d
         f64(d["freshwater_flux"][:, :]), f64(d["lon"][:]), f64(d["lat"][:]), startswith(lowercase(get(d.attrib, "on_land", "")), "move")
+    end
+end
+on_grid(F, flon, flat, lon, lat) = size(F) == (length(lon), length(lat)) &&
+                                   maximum(abs, flon .- lon) < 1e-6 && maximum(abs, flat .- lat) < 1e-6
+function coastal_field(lon, lat, wet)
+    COASTAL_OFF && return zeros(size(wet)), 0.0, "none (COASTAL=\"\")", ""
+    if !isempty(COASTAL)
+        isfile(COASTAL) || error("$COASTAL not found; run from the repo root, set COASTAL to the file the run used, or COASTAL=\"\" for a run without one")
+        file = COASTAL
+        F, flon, flat, move = read_coastal(file)
+        on_grid(F, flon, flat, lon, lat) || error("$COASTAL is not on the run's grid")
+    else
+        found = filter(isfile, COASTAL_CANDIDATES)
+        isempty(found) && error("none of $(join(COASTAL_CANDIDATES, ", ")) found; run from the repo root, set COASTAL to the file the run used, or COASTAL=\"\" for a run without one")
+        hit = nothing
+        for f in found
+            r = read_coastal(f)
+            on_grid(r[1], r[2], r[3], lon, lat) && (hit = (f, r); break)
+        end
+        hit === nothing && error("no coastal fresh water file on the run's grid among $(join(found, ", ")); set COASTAL to the file the run used, or COASTAL=\"\"")
+        file, (F, flon, flat, move) = hit
     end
     F = replace(F, NaN => 0.0)
     Nx, Ny = size(wet)
-    (size(F) == (Nx, Ny) && maximum(abs, flon .- lon) < 1e-6 && maximum(abs, flat .- lat) < 1e-6) ||
-        error("$COASTAL is not on the run's grid")
-    area = [cosd(lat[j]) for i in 1:Nx, j in 1:Ny]
+    # Row heights in degrees (centre differences; the end rows copy their neighbour). Uniform grid: all equal.
+    dφ = [j == 1 ? lat[2] - lat[1] : j == Ny ? lat[Ny] - lat[Ny-1] : (lat[j+1] - lat[j-1]) / 2 for j in 1:Ny]
+    dλ = lon[2] - lon[1]
+    stretched = maximum(dφ) - minimum(dφ) > 1e-6
+    area = [cosd(lat[j]) * dφ[j] for i in 1:Nx, j in 1:Ny]     # ∝ cell area, degrees²
+    reach_deg = REACH * dλ                                        # src/coastal_freshwater.jl: reach / scaling
+    dj_max = stretched ? ceil(Int, reach_deg / minimum(dφ)) : REACH
+    near(i, j, ii, jj) = stretched ? ((lon[ii] - lon[i]) * cosd(lat[j]))^2 + (lat[jj] - lat[j])^2 <= reach_deg^2 :
+                                     ((ii - i) * cosd(lat[j]))^2 + (jj - j)^2 <= REACH^2
     G = ifelse.(wet, F, 0.0)
     if move
         for I in CartesianIndices(F)
             (wet[I] || F[I] <= 0) && continue
             i, j = Tuple(I)
-            ts = [(ii, jj) for di in -REACH:REACH, dj in -REACH:REACH for (ii, jj) in ((i + di, j + dj),)
-                  if 1 <= ii <= Nx && 1 <= jj <= Ny && wet[ii, jj] && (di * cosd(lat[j]))^2 + dj^2 <= REACH^2]
+            ts = [(ii, jj) for di in -REACH:REACH, dj in -dj_max:dj_max for (ii, jj) in ((i + di, j + dj),)
+                  if 1 <= ii <= Nx && 1 <= jj <= Ny && wet[ii, jj] && near(i, j, ii, jj)]
             isempty(ts) && continue
             ΔF = F[I] * area[I] / sum(area[t...] for t in ts)
             for t in ts; G[t...] += ΔF; end
         end
     end
-    gt = sum(G .* area) * (6.371e6 * deg2rad(lon[2] - lon[1])) * (6.371e6 * deg2rad(lat[2] - lat[1])) * 365.25 * 86400 / 1e12
-    return G, gt, move ? "land cells spread within $REACH cells" : "land cells zeroed"
+    gt = sum(G .* area) * 6.371e6^2 * deg2rad(dλ) * deg2rad(1.0) * 365.25 * 86400 / 1e12
+    return G, gt, move ? (stretched ? @sprintf("land cells spread within %.3f° of arc", reach_deg) :
+                                      "land cells spread within $REACH cells") : "land cells zeroed", file
 end
-const COAST_F, COAST_GT, COAST_NOTE = coastal_field(M.lon, M.lat, M.wet)
+const COAST_F, COAST_GT, COAST_NOTE, COAST_FILE = coastal_field(M.lon, M.lat, M.wet)
 @info @sprintf("coastal fresh water %s: %.0f Gt/yr on the run's wet cells (%s); added to the model's salt flux as S_top F/ρ₀",
-               isempty(COASTAL) ? "left out" : "from $COASTAL", COAST_GT, COAST_NOTE)
+               COASTAL_OFF ? "left out" : "from $COAST_FILE", COAST_GT, COAST_NOTE)
 
 @info M.sw_in ? "the shortwave is IN this run's heat_flux (no penetrating shortwave): taking it out, so `heat` is non-solar" :
                 "the shortwave penetrated in this run: heat_flux is already non-solar"
