@@ -3,7 +3,7 @@
 # on five small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
 # against, field by field.
 #
-#     julia tools/mitgcm_reference/run_reference.jl      # then runs inspect.jl, compare_thermo.jl, compare_adv.jl
+#     julia tools/mitgcm_reference/run_reference.jl      # then inspect.jl and compare_thermo/_adv/_dyn.jl
 #
 # Login node: the build is a few minutes of gfortran, and each case is 80 x 42 cells and 1 level and runs in seconds
 # to a minute. No GPU, no Slurm job, no account. Run it again and it rebuilds only what is missing; delete
@@ -66,6 +66,10 @@
 #   budget.*       6-hour means: SIdHbOCN SIdHbATC SIdHbATO SIdHbFLO SIdAbATO SIdAbATC SIdAbOCN SIdSbATC SIdSbOCN
 #                  SIaQbOCN SIaQbATC SIaQbATO (growth and area terms by cause)
 #   dyn.*          snapshots: SIzeta SIeta SIdelta SIshear SIlsrRe SItaux SItauy SIatmTx SIatmTy
+#   ocn.*          dyn and full only, a snapshot EVERY STEP: ETAN UVEL VVEL. The ice dynamics reads the sea surface
+#                  height (tilt) and the ocean's top velocity (drag) every step, so compare_dyn.jl feeds the port
+#                  the same ones (added 2026-12-29, stage 3; ~60 MB for full).
+# The log (output.txt) also has every LSR solve: " SEAICE_LSR (ipass= 1) iters,dU,Resid= ..." (debugLevel 2).
 # plus each case's output.txt (MITgcm's log: a build without MPI writes it to standard output, not STDOUT.0000) and
 # its inputs. A case whose log does not end with "Execution ended Normally" stops the script.
 #
@@ -334,9 +338,10 @@ const DIAG_LISTS = [
     ("budget",  21600.0, ["SIdHbOCN", "SIdHbATC", "SIdHbATO", "SIdHbFLO", "SIdAbATO", "SIdAbATC", "SIdAbOCN",
                           "SIdSbATC", "SIdSbOCN", "SIaQbOCN", "SIaQbATC", "SIaQbATO"]),
     ("dyn",    -21600.0, ["SIzeta", "SIeta", "SIdelta", "SIshear", "SIlsrRe", "SItaux", "SItauy", "SIatmTx", "SIatmTy"]),
+    ("ocn",     -DT,     ["ETAN", "UVEL", "VVEL"]),
 ]
 function diagnostics_nml(dynamics)
-    lists = dynamics ? DIAG_LISTS : DIAG_LISTS[1:3]
+    lists = dynamics ? DIAG_LISTS : DIAG_LISTS[1:3]          # dyn and ocn only when the dynamics runs
     io = IOBuffer()
     println(io, " &DIAGNOSTICS_LIST")
     for (n, (name, freq, fields)) in enumerate(lists)
@@ -391,7 +396,7 @@ foreach(c -> run_case(c, exe, env), CASES)
 @info "reference cases done: $(join(CASES, ", ")) in $OUT"
 
 # what the cases did (inspect.jl), then the port against them (compare_thermo.jl: thermodynamics; compare_adv.jl:
-# advection), each in its own process with the same OUT
-for script in ("inspect.jl", "compare_thermo.jl", "compare_adv.jl")
+# advection; compare_dyn.jl: dynamics), each in its own process with the same OUT
+for script in ("inspect.jl", "compare_thermo.jl", "compare_adv.jl", "compare_dyn.jl")
     run(addenv(`$(Base.julia_cmd()) --startup-file=no $(joinpath(HERE, script))`, "OUT" => OUT))
 end
