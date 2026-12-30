@@ -857,11 +857,13 @@ line numbers: `(iters_u, dU, iters_v, dV)` (SEAICE_LSR's ICOUNT1, S1, ICOUNT2, S
 ±p.clip at the end; the last pass's viscosities, pressure and drag stay in `w`. Every array (and `g`, `w`, `buf`,
 `boundary`) on one device; pass `buf = lsr_buffers(g)` made once, or it is allocated per call. `lsr = :group`
 (default) runs the line relaxation with a work group per tile (the GPU kernel), `:serial` with one work item per
-tile (tridiag_u!/v!); the two do the same arithmetic.
+tile (tridiag_u!/v!); the two do the same arithmetic. With `ocean_stress = (fu, fv)` (holding the open-ocean
+stress on the faces, `exf_ocean_stress!`) the step also computes the stress the ocean feels (seaice_ocean_stress.F,
+called by seaice_dynsolver.F after the solver and before the clip).
 """
 function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwind, vwind, etaN, uVel, vVel,
                         g::DynamicsGrid, p::DynamicsParameters; buf = lsr_buffers(g), boundary = nothing,
-                        lsr = :group)
+                        lsr = :group, ocean_stress = nothing)
     a = g.adv; mU = a.maskW; mV = a.maskS
     nd = size(uIce)
     # forcing: air stress, ice mass, tilt (seaice_dynsolver.F)
@@ -919,7 +921,8 @@ function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwi
         uIce .= uIce .* mU; vIce .= vIce .* mV
         push!(passes, (Float64(ICOUNT1), S1, Float64(ICOUNT2), S2))
     end
-    # SEAICE_ALLOW_CLIPVELS (after seaice_ocean_stress, which only reads uIce)
+    # seaice_ocean_stress.F, then SEAICE_ALLOW_CLIPVELS (seaice_dynsolver.F's order)
+    ocean_stress === nothing || ocean_stress!(ocean_stress..., uIce, vIce, uVel, vVel, AREA, w, g, p)
     clip = p.clip
     uIce .= max.(min.(uIce, clip), -clip)
     vIce .= max.(min.(vIce, clip), -clip)
@@ -950,7 +953,7 @@ end
 
 seaice_ocean_stress.F (not HB87): the stress the ocean feels, (1 - A) * fu + A * (ice-ocean drag), on the faces.
 `fu`, `fv` come in holding the open-ocean (EXF) stress. Call it with the velocities before the clip (MITgcm's
-order); stage 4d wires it into NumericalEarth.
+order: `dynamics_step!(...; ocean_stress = (fu, fv))` does).
 """
 function ocean_stress!(fu, fv, uIce, vIce, uVel, vVel, AREA, w::DynamicsWorkspace, g::DynamicsGrid,
                        p::DynamicsParameters)

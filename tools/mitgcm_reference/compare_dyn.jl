@@ -32,6 +32,17 @@
 # earlier or later somewhere, or round-off grew); FAIL otherwise. On anything but PASS it prints the 5 x 5 cells
 # around the first output's worst point.
 #
+# STAGE 4d (2026-12-30) adds three checks, from the same reference output (no new MITgcm runs):
+#   the step is src/MITgcmSeaIce/coupling.jl's seaice_step!, the one the nested run takes, so on full, sph and obc
+#   it also checks what MITgcm hands its ocean, as 6-hour means against fluxes.*: oceQnet oceQsw oceFWflx oceSflux
+#   (thermodynamics) and oceTAUX oceTAUY (EXF's open-ocean stress mixed with the ice-ocean drag)
+#     SCORE mitgcm_fluxes <case> worst_rel=<x> field=<name> day=<d> PASS|CHECK|FAIL
+#   on sph, spherical_polar_metrics (MITgcm's grid formulas, from the face latitudes) against DXC.data ... RAZ.data
+#     SCORE mitgcm_grid sph worst_rel=<x> field=<name> PASS|CHECK|FAIL
+#   on obc, the same case inside a domain padded with land by a whole tile on every side (the nest pads its rows so
+#   B-SOSE's tiles divide it): every sweep count and the final state must equal the unpadded run's exactly
+#     SCORE mitgcm_pad obc pad=40x21 worst_abs=<x> field=<name> solves_differ=<n> PASS|FAIL
+#
 # ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full,sph,obc)
 # ==============================================================================================================
 
@@ -67,12 +78,22 @@ function read_boundaries(dir)
 end
 
 # obcs_apply_ts.F on the top level, in its order (north, south, east, west), wet cells only
-function apply_boundary_theta!(θ, θb, mask)
-    for i in axes(θ, 1); mask[i, OBC.north] > 0 && (θ[i, OBC.north] = θb.north[i]); end
-    for j in axes(θ, 2); mask[OBC.east, j] > 0 && (θ[OBC.east, j] = θb.east[j]); end
-    for j in axes(θ, 2); mask[OBC.west, j] > 0 && (θ[OBC.west, j] = θb.west[j]); end
+function apply_boundary_theta!(θ, θb, mask, ob = OBC)
+    for i in axes(θ, 1); mask[i, ob.north] > 0 && (θ[i, ob.north] = θb.north[i]); end
+    for j in axes(θ, 2); mask[ob.east, j] > 0 && (θ[ob.east, j] = θb.east[j]); end
+    for j in axes(θ, 2); mask[ob.west, j] > 0 && (θ[ob.west, j] = θb.west[j]); end
     return θ
 end
+
+# A, padded by (px, py) cells on each side: zeros, or the edge values (`edge = true`, for grid arrays and forcing)
+function padarr(A::AbstractMatrix, px, py; edge = false)
+    nx, ny = size(A)
+    edge && return [A[clamp(i - px, 1, nx), clamp(j - py, 1, ny)] for i in 1:nx+2px, j in 1:ny+2py]
+    B = zeros(eltype(A), nx + 2px, ny + 2py)
+    B[px+1:px+nx, py+1:py+ny] .= A
+    return B
+end
+padvec(v, p) = vcat(zeros(p), v, zeros(p))
 const TILE, HALO = (40, 21), (1, 1)
 const TAU_RELAX = 2592000.0
 const T_ICE0 = 273.0
@@ -107,17 +128,23 @@ function neighbourhood(f, port, ref, I)
 end
 
 # the case's grid: the Cartesian f-plane, or (sph) MITgcm's own spherical polar arrays from the run folder
-function case_grids(dir, name, mask)
+# `pad = (px, py)` (obc only): the same case inside a domain padded with land by px, py cells on each side, the open
+# boundaries moved with it (the padding check below)
+function case_grids(dir, name, mask; pad = (0, 0))
     if !(name in ("sph", "obc"))
         adv = AdvectionGrid(mask, DX, DY)
         return adv, DynamicsGrid(adv, F0; tile = TILE, halo = HALO)
     end
-    G(n) = read_grid(dir, n)
-    adv = AdvectionGrid(mask, (dxC = G("DXC"), dyC = G("DYC"), dxG = G("DXG"), dyG = G("DYG"), rA = G("RAC"));
-                        ob = name == "obc" ? OBC : OpenBoundaries())
+    px, py = pad
+    raw(n) = read_grid(dir, n)
+    P(A) = padarr(A, px, py; edge = true)       # the arrays are built on the case's own domain, then padded
+    G(n) = P(raw(n))
+    ob = name == "obc" ? OpenBoundaries(west = OBC.west + px, east = OBC.east + px, north = OBC.north + py) :
+                         OpenBoundaries()
+    adv = AdvectionGrid(mask, (dxC = G("DXC"), dyC = G("DYC"), dxG = G("DXG"), dyG = G("DYG"), rA = G("RAC")); ob)
     deg2rad = 2 * π / 360
     omega = 2 * π / ROTATION_PERIOD
-    YC, YG = G("YC"), G("YG")
+    YC, YG = raw("YC"), raw("YG")
     nx, ny = size(YG)
     # ini_spherical_polar_grid.F: tanPhiAtU at the latitude halfway between a row's south and north edges,
     # tanPhiAtV at the south edge (the top row's north edge is not in YG: take its centre)
@@ -125,10 +152,11 @@ function case_grids(dir, name, mask)
     latV = [0.5 * (YG[i, j] + YG[mod1(i + 1, nx), j]) for i in 1:nx, j in 1:ny]
     metrics = (dxF = G("DXF"), dyF = G("DYF"), dxV = G("DXV"), dyU = G("DYU"), rAz = G("RAZ"), rAw = G("RAW"),
                rAs = G("RAS"))
-    g = DynamicsGrid(adv, metrics, 2 * omega .* sin.(YC .* deg2rad); tanPhiAtU = tan.(latU .* deg2rad),
-                     tanPhiAtV = tan.(latV .* deg2rad), rSphere = R_SPHERE, tile = TILE, halo = HALO)
-    @printf("  spherical grid from MITgcm's files: lat %.2f to %.2f, dx %.1f-%.1f km, dy %.1f-%.1f km, f %.3e to %.3e\n",
-            minimum(YG), maximum(YC), extrema(G("DXF")) ./ 1e3..., extrema(G("DYF")) ./ 1e3..., extrema(g.fCori)...)
+    g = DynamicsGrid(adv, metrics, P(2 * omega .* sin.(YC .* deg2rad)); tanPhiAtU = P(tan.(latU .* deg2rad)),
+                     tanPhiAtV = P(tan.(latV .* deg2rad)), rSphere = R_SPHERE, tile = TILE, halo = HALO)
+    pad == (0, 0) &&
+        @printf("  spherical grid from MITgcm's files: lat %.2f to %.2f, dx %.1f-%.1f km, dy %.1f-%.1f km, f %.3e to %.3e\n",
+                minimum(YG), maximum(YC), extrema(G("DXF")) ./ 1e3..., extrema(G("DYF")) ./ 1e3..., extrema(g.fCori)...)
     return adv, g
 end
 
@@ -147,7 +175,8 @@ function run_case(name)
     inp(n) = read_input(dir, n)
     mask = Float64.(inp("bathy.bin") .< 0)
     adv, g = case_grids(dir, name, mask)
-    w = DynamicsWorkspace(size(mask)...)
+    bufs = seaice_buffers(g)
+    w = bufs.w
     Ta, qa = inp("tair.bin"), inp("qa.bin")
     sw, lw = inp("swdown.bin"), inp("lwdown.bin")
     uw, vw, pr = inp("uwind.bin"), inp("vwind.bin"), inp("precip.bin")
@@ -156,11 +185,18 @@ function run_case(name)
     N = length(p.pdf)
     TICES = fill(ntuple(_ -> T_ICE0, N), size(AREA))
     uIce, vIce = zeros(size(AREA)), zeros(size(AREA))
+    ice = (; HEFF, AREA, HSNOW, TICES, uIce, vIce)
     θ = copy(sst)
-    Qnet, Qsw, EmPmR, sflux = (zeros(size(AREA)) for _ in 1:4)
-    buf = lsr_buffers(g)
+    out = (Qnet = zeros(size(AREA)), Qsw = zeros(size(AREA)), EmPmR = zeros(size(AREA)), saltFlux = zeros(size(AREA)),
+           fu = zeros(size(AREA)), fv = zeros(size(AREA)))
+    # what MITgcm hands its ocean (diags_oceanic_surf_flux.F): 6-hour means, MITgcm's signs
+    flux_port = (oceQnet = () -> .-out.Qnet, oceQsw = () -> .-out.Qsw, oceFWflx = () -> .-out.EmPmR,
+                 oceSflux = () -> .-out.saltFlux, oceTAUX = () -> out.fu, oceTAUY = () -> out.fv)
+    means = Dict(String(f) => zeros(size(AREA)) for f in keys(flux_port))
+    fworst = Dict{String, Tuple{Float64, Float64}}()
     ocean = findall(>(0), mask)
     nx = size(mask, 1)
+    all_passes = Vector{Vector{NTuple{4, Float64}}}()
 
     ref_solves = logged_solves(joinpath(dir, "output.txt"))
     nref = length(ref_solves)
@@ -178,8 +214,12 @@ function run_case(name)
     first_out = nothing; dyn_first = nothing
     for n in 1:nsteps
         o = read_mds(dir, "ocn", n - 1)
-        passes = dynamics_step!(uIce, vIce, w, HEFF, AREA, HSNOW, uw, vw, o["ETAN"], o["UVEL"], o["VVEL"], g, pd;
-                                buf, boundary = bice)
+        # one step in seaice_model.F's order (src/MITgcmSeaIce/coupling.jl): EXF stress, dynamics + ocean stress,
+        # advection, reg_ridge (+ growth), the boundary ice
+        forcing = (θ = θ, S = S0, uVel = o["UVEL"], vVel = o["VVEL"], eta = o["ETAN"], Ta = Ta, qa = qa, uwind = uw,
+                   vwind = vw, swdown = sw, lwdown = lw, precip = pr, runoff = 0.0)
+        passes = seaice_step!(ice, forcing, out, g, p, pd, exf; bufs, boundary = bice, thermodynamics = thermo)
+        push!(all_passes, passes)
         # the 4 solves against the log, on the steps MITgcm logged
         if logged(n) && k + 4 <= nref
             mine = ref_solves[k+1:k+4]
@@ -195,7 +235,8 @@ function run_case(name)
                 end
             end
         end
-        # what the dynamics computed inside this step is in snapshot n - 1
+        # what the dynamics computed inside this step is in snapshot n - 1 (the workspace keeps it through the
+        # advection and thermodynamics, which do not touch it)
         if (n - 1) % DIAG_EVERY == 0 && isfile(joinpath(dir, string("dyn.", lpad(n - 1, 10, '0'), ".data")))
             refs = merge(read_mds(dir, "state", n - 1), read_mds(dir, "dyn", n - 1))
             portd = Dict("SIpress" => w.press, "SIzeta" => w.zeta, "SIeta" => w.eta, "SIdelta" => w.deltaC)
@@ -214,20 +255,31 @@ function run_case(name)
                 dyn_first = (Dict(f => copy(portd[f]) for f in DYN_FIELDS), refs, row)
             end
         end
-        advect_ice!(HEFF, AREA, HSNOW, uIce, vIce, adv, DT)
         if thermo
-            # the sea-ice thermodynamics on every ocean cell (the module's kernel), then the toy ocean's top cell
-            ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, sflux, θ, S0, uIce, vIce,
-                                Ta, qa, uw, vw, sw, lw, pr, 0.0, mask, p, exf)
-            θ = ifelse.(mask .> 0, θ .+ DT .* ((.-Qnet) ./ (RHO0 * CP * DZ) .- (1 .- AREA) .* (θ .- sst) ./ TAU_RELAX), θ)
-            bice === nothing || (apply_boundary_ice!(HEFF, AREA, HSNOW, adv, bice); apply_boundary_theta!(θ, θb, mask))
-        else
-            ice_reg_ridge!(HEFF, AREA, HSNOW, TICES, p)
+            # the toy ocean's top cell, then the boundary THETA
+            θ = ifelse.(mask .> 0, θ .+ DT .* ((.-out.Qnet) ./ (RHO0 * CP * DZ) .- (1 .- AREA) .* (θ .- sst) ./ TAU_RELAX), θ)
+            bice === nothing || apply_boundary_theta!(θ, θb, mask)
+            for (f, val) in pairs(flux_port)
+                means[String(f)] .+= val()
+            end
         end
         n % DIAG_EVERY == 0 || continue
+        day = n * DT / 86400
+        # the ocean's fluxes, 6-hour means
+        if thermo && isfile(joinpath(dir, string("fluxes.", lpad(n, 10, '0'), ".data")))
+            refs = read_mds(dir, "fluxes", n)
+            for f in keys(means)
+                haskey(refs, f) || continue
+                R = refs[f]; Pm = means[f] ./ DIAG_EVERY
+                scale = maximum(abs, R[ocean])
+                err = maximum(abs(Pm[I] - R[I]) for I in ocean)
+                rel = scale > 0 ? err / scale : err
+                (!haskey(fworst, f) || rel > fworst[f][1]) && (fworst[f] = (rel, day))
+            end
+        end
+        foreach(A -> fill!(A, 0), values(means))
         isfile(joinpath(dir, string("state.", lpad(n, 10, '0'), ".data"))) || continue
 
-        day = n * DT / 86400
         port = Dict{String, Matrix{Float64}}("SIuice" => uIce, "SIvice" => vIce, "SIheff" => HEFF, "SIarea" => AREA,
                                              "SIhsnow" => HSNOW, "THETA" => θ,
                                              "SItices" => [sum(t) / N for t in TICES])
@@ -283,7 +335,111 @@ function run_case(name)
     end
     @printf("SCORE mitgcm_dyn %s worst_rel=%.2e field=%s day=%.2f solves_differ=%d %s\n", name, wv, wf, wd,
             nsolve_diff, verdict)
+    if thermo
+        if isempty(fworst)
+            println("  no fluxes.* means in $dir: the ocean's fluxes are not checked")
+        else
+            println("\n  what MITgcm hands its ocean, 6-hour means (diags_oceanic_surf_flux.F), worst over the run:")
+            foreach(f -> @printf("    %-9s %9.2e  (day %.2f)\n", f, fworst[f]...), sort(collect(keys(fworst))))
+            ff = argmax(f -> fworst[f][1], collect(keys(fworst)))
+            fv, fd = fworst[ff]
+            @printf("SCORE mitgcm_fluxes %s worst_rel=%.2e field=%s day=%.2f %s\n", name, fv, ff, fd,
+                    fv < 1e-9 ? "PASS" : fv < 1e-4 ? "CHECK" : "FAIL")
+        end
+    end
+    return (; passes = all_passes, HEFF, AREA, HSNOW, uIce, vIce, θ, nsteps)
+end
+
+# ── stage 4d: MITgcm's grid arrays from face latitudes (spherical_polar_metrics) against the sph case's files ──────
+function grid_check(name = "sph")
+    dir = joinpath(OUT, name)
+    isfile(joinpath(dir, "YG.data")) || return println("\n$name: no grid files in $dir: the grid arrays are not checked")
+    YG = read_grid(dir, "YG")
+    nx, ny = size(YG)
+    yg = YG[1, :]
+    # one face below and the top row's north face, extrapolated: only rows 2..ny-1 are compared, which need neither
+    yfaces = vcat(2yg[1] - yg[2], yg, 2yg[end] - yg[end-1])
+    delX = read_grid(dir, "XG")[2, 1] - read_grid(dir, "XG")[1, 1]
+    m = spherical_polar_metrics(yfaces, delX, nx; rSphere = R_SPHERE)
+    println("\n══ $name: MITgcm's grid arrays from its face latitudes (spherical_polar_metrics), rows 2-$(ny - 1) ══")
+    worst = (0.0, "")
+    for (f, key) in (("DXC", :dxC), ("DYC", :dyC), ("DXG", :dxG), ("DYG", :dyG), ("RAC", :rA), ("DXF", :dxF),
+                     ("DYF", :dyF), ("DXV", :dxV), ("DYU", :dyU), ("RAW", :rAw), ("RAS", :rAs), ("RAZ", :rAz),
+                     ("YC", :yC))
+        isfile(joinpath(dir, "$f.data")) || (println("    $f: no file"); continue)
+        R = read_grid(dir, f)[:, 2:ny-1]; P = getfield(m, key)[:, 2:ny-1]
+        rel = maximum(abs, P .- R) / maximum(abs, R)
+        @printf("    %-4s %9.2e\n", f, rel)
+        rel > worst[1] && (worst = (rel, f))
+    end
+    @printf("SCORE mitgcm_grid %s worst_rel=%.2e field=%s %s\n", name, worst..., worst[1] < 1e-12 ? "PASS" :
+            worst[1] < 1e-6 ? "CHECK" : "FAIL")
+end
+
+# ── stage 4d: the obc case inside a land-padded domain must give the same answer, bit for bit ─────────────────────
+# The nest pads its rows with land so that B-SOSE's 45 x 45 tiles divide the port's arrays. Here the obc case is
+# padded by a whole tile (40 x 21 cells) on every side, so its own tiles are unchanged and only cells beyond the
+# open boundaries (or the south wall) are added: every solve's sweep count and the final state must be identical.
+function padding_check(ref; name = "obc", pad = TILE)
+    dir = joinpath(OUT, name)
+    px, py = pad
+    println("\n══ $name inside a domain padded with land by $px x $py cells on each side ($(REF_NX + 2px) x $(REF_NY + 2py), tiles $(TILE)) ══")
+    p = i156_parameters(; Δt = DT, Δz_surface = DZ, ρ₀ = RHO0, ρ_fresh = RHO_FRESH, c_ocean = CP)
+    pd = i156_dynamics(; Δt = DT, ρ₀ = RHO0)
+    exf = ExfParameters(; ρ_fresh = RHO_FRESH)
+    inp(n) = read_input(dir, n)
+    E(A) = padarr(A, px, py; edge = true); Z(A) = padarr(A, px, py)
+    mask = Z(Float64.(inp("bathy.bin") .< 0))
+    adv, g = case_grids(dir, name, mask; pad)
+    bufs = seaice_buffers(g)
+    bice0, θb0 = read_boundaries(dir)
+    pv(b, q) = map(v -> padvec(v, q), b)
+    bice = BoundaryIce(west = pv(bice0.west, py), east = pv(bice0.east, py), north = pv(bice0.north, px))
+    θb = (west = padvec(θb0.west, py), east = padvec(θb0.east, py), north = padvec(θb0.north, px))
+    Ta, qa, sw, lw = E(inp("tair.bin")), E(inp("qa.bin")), E(inp("swdown.bin")), E(inp("lwdown.bin"))
+    uw, vw, pr, sst = E(inp("uwind.bin")), E(inp("vwind.bin")), E(inp("precip.bin")), E(inp("sst.bin"))
+    AREA, HEFF, HSNOW = Z(inp("area0.bin")), Z(inp("heff0.bin")), Z(inp("hsnow0.bin"))
+    TICES = fill(ntuple(_ -> T_ICE0, length(p.pdf)), size(AREA))
+    ice = (; HEFF, AREA, HSNOW, TICES, uIce = zeros(size(AREA)), vIce = zeros(size(AREA)))
+    θ = copy(sst)
+    out = (Qnet = zeros(size(AREA)), Qsw = zeros(size(AREA)), EmPmR = zeros(size(AREA)), saltFlux = zeros(size(AREA)),
+           fu = zeros(size(AREA)), fv = zeros(size(AREA)))
+    ob = adv.ob
+    ndiff = 0; first_diff = nothing
+    for n in 1:ref.nsteps
+        o = read_mds(dir, "ocn", n - 1)
+        forcing = (θ = θ, S = S0, uVel = Z(o["UVEL"]), vVel = Z(o["VVEL"]), eta = Z(o["ETAN"]), Ta = Ta, qa = qa, uwind = uw,
+                   vwind = vw, swdown = sw, lwdown = lw, precip = pr, runoff = 0.0)
+        passes = seaice_step!(ice, forcing, out, g, p, pd, exf; bufs, boundary = bice)
+        for (a, b) in zip(passes, ref.passes[n])
+            (a[1] == b[1] && a[3] == b[3]) && continue
+            ndiff += 1; first_diff === nothing && (first_diff = n)
+        end
+        θ = ifelse.(mask .> 0, θ .+ DT .* ((.-out.Qnet) ./ (RHO0 * CP * DZ) .- (1 .- AREA) .* (θ .- sst) ./ TAU_RELAX), θ)
+        apply_boundary_theta!(θ, θb, mask, ob)
+    end
+    win = (px+1:px+REF_NX, py+1:py+REF_NY)
+    worst = (0.0, "")
+    for (f, P, R) in (("SIheff", ice.HEFF, ref.HEFF), ("SIarea", ice.AREA, ref.AREA), ("SIhsnow", ice.HSNOW, ref.HSNOW),
+                      ("SIuice", ice.uIce, ref.uIce), ("SIvice", ice.vIce, ref.vIce), ("THETA", θ, ref.θ))
+        d = maximum(abs, P[win...] .- R)
+        @printf("    %-8s largest difference from the unpadded port after %d steps: %.3e\n", f, ref.nsteps, d)
+        d > worst[1] && (worst = (d, f))
+    end
+    outside = maximum(abs, ice.HEFF) == maximum(abs, ice.HEFF[win...]) ? "none" : "SOME"
+    @printf("    solve sweep counts that differ: %d%s; ice beyond the window: %s\n", ndiff,
+            first_diff === nothing ? "" : " (first at step $first_diff)", outside)
+    @printf("SCORE mitgcm_pad %s pad=%dx%d worst_abs=%.2e field=%s solves_differ=%d %s\n", name, px, py, worst...,
+            ndiff, (worst[1] == 0 && ndiff == 0) ? "PASS" : "FAIL")
+end
+
+function run_all()
+    "sph" in CASES && grid_check("sph")
+    for name in CASES
+        r = run_case(name)
+        (name == "obc" && r !== nothing) && padding_check(r)
+    end
 end
 
 # compare_gpu.jl includes this file for its readers and grids, and sets COMPARE_DYN_LIBRARY so nothing runs
-@isdefined(COMPARE_DYN_LIBRARY) || foreach(run_case, CASES)
+@isdefined(COMPARE_DYN_LIBRARY) || run_all()

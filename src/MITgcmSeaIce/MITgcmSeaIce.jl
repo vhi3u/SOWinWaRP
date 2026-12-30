@@ -21,7 +21,12 @@
 #         reference checks) and the GPU. Build the grids, workspace and boundary values on the CPU, then move them
 #         with `on_device(x, CuArray)`. The LSR runs one work item per MITgcm tile (its rows are sequential).
 #         Checked by tools/mitgcm_reference/compare_gpu.jl (GPU against CPU, and the LSR's cost on a nest grid).
-#      4d the NumericalEarth component, 4e a run. Not yet written.
+#      4d NumericalEarth (grid.jl, coupling.jl here; the component itself is src/mitgcm_sea_ice_component.jl, which
+#         needs NumericalEarth): MITgcm's spherical grid arrays from face latitudes (spherical_polar_metrics), and
+#         one whole step in seaice_model.F's order with what it hands the ocean (seaice_step!: EXF relative wind
+#         and open-ocean stress, dynamics + the ocean stress, advection, thermodynamics, boundaries). Checked on
+#         `sph` (grid arrays) and `full`, `sph`, `obc` (the ocean's fluxes, 6-hour means) by compare_dyn.jl.
+#      4e a run.
 #
 # Dependencies: KernelAbstractions and Adapt only (both already in the Manifest through Oceananigans).
 
@@ -36,6 +41,7 @@ export exf_open_water, solve4temp, reg_ridge, growth, thermodynamic_step, ice_th
 export OpenBoundaries, BoundaryIce, has_open_boundaries, interior_masks, apply_boundary_velocity!, apply_boundary_ice!
 export AdvectionGrid, dst3_flux, ice_transports, advect!, advect_ice!
 export DynamicsParameters, i156_dynamics, DynamicsGrid, DynamicsWorkspace, dynamics_step!, ocean_stress!, lsr_buffers
+export spherical_polar_metrics, relative_wind!, exf_ocean_stress!, seaice_buffers, seaice_step!
 
 include("device.jl")
 include("parameters.jl")
@@ -44,5 +50,7 @@ include("thermodynamics.jl")
 include("boundaries.jl")
 include("advection.jl")
 include("dynamics.jl")
+include("grid.jl")
+include("coupling.jl")
 
 end # module
