@@ -75,4 +75,4 @@ function inspect_case(name)
     println("SCORE mitgcm_reference $name $(ok ? "PASS" : "FAIL") $what")
 end
 
-foreach(inspect_case, ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph", "obc"])
+foreach(inspect_case, filter(c -> isdir(joinpath(OUT, c)), ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph", "obc", "full_mom"]))

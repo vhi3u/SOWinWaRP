@@ -35,7 +35,8 @@
 # STAGE 4d (2026-12-30) adds three checks, from the same reference output (no new MITgcm runs):
 #   the step is src/MITgcmSeaIce/coupling.jl's seaice_step!, the one the nested run takes, so on full, sph and obc
 #   it also checks what MITgcm hands its ocean, as 6-hour means against fluxes.*: oceQnet oceQsw oceFWflx oceSflux
-#   (thermodynamics) and oceTAUX oceTAUY (EXF's open-ocean stress mixed with the ice-ocean drag)
+#   (thermodynamics); oceTAUX oceTAUY (EXF's open-ocean stress mixed with the ice-ocean drag) on full_mom only, the
+#   one case whose ocean moves (MITgcm writes them as zero when momStepping is FALSE: foFacMom = 0)
 #     SCORE mitgcm_fluxes <case> worst_rel=<x> field=<name> day=<d> PASS|CHECK|FAIL
 #   on sph, spherical_polar_metrics (MITgcm's grid formulas, from the face latitudes) against DXC.data ... RAZ.data
 #     SCORE mitgcm_grid sph worst_rel=<x> field=<name> PASS|CHECK|FAIL
@@ -46,6 +47,9 @@
 #   boundary and the padded one makes land, so MITgcm's own answer changes (first run, 2026-12-30: 257 solves).
 #     SCORE mitgcm_pad obc pad=0x21 worst_abs=<x> field=<name> solves_differ=<n> PASS|FAIL
 #     SCORE mitgcm_pad obc pad=40x0 ... INFO(identical)|INFO(differs)
+#   and the nest's fix: pad 40x0 with the columns just beyond the boundaries wet and filled (INFO against the
+#   unpadded run), then the same with moving ice one column further out: must equal the filled run exactly (the
+#   last SCORE mitgcm_pad obc pad=40x0 line, PASS|FAIL): the filled columns are the only way in
 #   The stress is printed taken apart (open-water faces alone, the worst face, EXF's part there) per 6-hour mean.
 #
 # ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full,sph,obc)
@@ -63,7 +67,7 @@ include(joinpath(HERE, "mds.jl"))
 using Printf
 
 const OUT = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
-const CASES = filter(in(("dyn", "full", "sph", "obc")), String.(split(get(ENV, "CASES", "dyn,full,sph,obc"), ",")))
+const CASES = filter(in(("dyn", "full", "sph", "obc", "full_mom")), String.(split(get(ENV, "CASES", "dyn,full,sph,obc,full_mom"), ",")))
 
 # the reference set-up (run_reference.jl and offline_exf_seaice's SIZE.h): these must match it
 const DT, DZ, RHO0, RHO_FRESH, CP, S0 = 1200.0, 10.0, 1035.0, 1000.0, 3994.0, 34.0
@@ -170,7 +174,8 @@ function run_case(name)
     isdir(dir) || return println("\n$name: no $dir (run run_reference.jl first)")
     isempty(mds_iterations(dir, "ocn")) && return println("\n$name: no ocn.* snapshots (rerun run_reference.jl)")
     nsteps = round(Int, namelist_value(joinpath(dir, "data"), "nTimeSteps"))
-    thermo = name in ("full", "sph", "obc")
+    thermo = name in ("full", "sph", "obc", "full_mom")
+    mom = name == "full_mom"            # the only case whose ocean moves, so the only one MITgcm writes oceTAUX/Y for
     bice, θb = name == "obc" ? read_boundaries(dir) : (nothing, nothing)
     println("\n══ $name: $nsteps steps of $(DT) s, LSR tiles $(TILE) halo $(HALO)$(thermo ? ", with thermodynamics" : "") ══")
 
@@ -195,8 +200,10 @@ function run_case(name)
     out = (Qnet = zeros(size(AREA)), Qsw = zeros(size(AREA)), EmPmR = zeros(size(AREA)), saltFlux = zeros(size(AREA)),
            fu = zeros(size(AREA)), fv = zeros(size(AREA)))
     # what MITgcm hands its ocean (diags_oceanic_surf_flux.F): 6-hour means, MITgcm's signs
+    # oceTAUX/Y only where the ocean moves: with momStepping FALSE MITgcm's foFacMom is 0 and it writes them as zero
     flux_port = (oceQnet = () -> .-out.Qnet, oceQsw = () -> .-out.Qsw, oceFWflx = () -> .-out.EmPmR,
-                 oceSflux = () -> .-out.saltFlux, oceTAUX = () -> out.fu, oceTAUY = () -> out.fv)
+                 oceSflux = () -> .-out.saltFlux)
+    mom && (flux_port = merge(flux_port, (oceTAUX = () -> out.fu, oceTAUY = () -> out.fv)))
     means = Dict(String(f) => zeros(size(AREA)) for f in keys(flux_port))
     # the stress, taken apart: EXF's open-ocean part alone (6-hour means), and per record the worst face
     exf_u, exf_v, exf_w = zeros(size(AREA)), zeros(size(AREA)), (zeros(size(AREA)), zeros(size(AREA)))
@@ -415,16 +422,29 @@ end
 # The nest pads its rows with land so that B-SOSE's 45 x 45 tiles divide the port's arrays. Here the obc case is
 # padded by a whole tile (40 x 21 cells) on every side, so its own tiles are unchanged and only cells beyond the
 # open boundaries (or the south wall) are added: every solve's sweep count and the final state must be identical.
-function padding_check(ref; name = "obc", pad = TILE, required = true)
+function padding_check(ref; name = "obc", pad = TILE, required = true, fill_beyond = false, second = :land,
+                       against = "the unpadded port")
     dir = joinpath(OUT, name)
     px, py = pad
-    println("\n══ $name inside a domain padded with land by $px x $py cells on each side ($(REF_NX + 2px) x $(REF_NY + 2py), tiles $(TILE)) ══")
+    println("\n══ $name inside a domain padded with land by $px x $py cells on each side ($(REF_NX + 2px) x $(REF_NY + 2py), tiles $(TILE))",
+            fill_beyond ? ", the columns beyond the west/east boundaries wet and filled" : "",
+            second == :ice ? ", the next columns out wet with moving ice" : "", " ══")
     p = i156_parameters(; Δt = DT, Δz_surface = DZ, ρ₀ = RHO0, ρ_fresh = RHO_FRESH, c_ocean = CP)
     pd = i156_dynamics(; Δt = DT, ρ₀ = RHO0)
     exf = ExfParameters(; ρ_fresh = RHO_FRESH)
     inp(n) = read_input(dir, n)
     E(A) = padarr(A, px, py; edge = true); Z(A) = padarr(A, px, py)
-    mask = Z(Float64.(inp("bathy.bin") .< 0))
+    mask0 = Float64.(inp("bathy.bin") .< 0)
+    mask = Z(mask0)
+    wW, wE = px, px + REF_NX + 1                       # the columns just beyond the west and east boundaries
+    if fill_beyond
+        # what the unpadded domain wraps to: beyond the west boundary its east boundary column, and the reverse
+        mask[wW, py+1:py+REF_NY] .= mask0[REF_NX, :]; mask[wE, py+1:py+REF_NY] .= mask0[1, :]
+    end
+    if second == :ice
+        # one column further out, wet too: what must NOT reach the interior once the beyond columns are filled
+        mask[wW-1, :] .= mask[wW, :]; mask[wE+1, :] .= mask[wE, :]
+    end
     adv, g = case_grids(dir, name, mask; pad)
     bufs = seaice_buffers(g)
     bice0, θb0 = read_boundaries(dir)
@@ -440,12 +460,33 @@ function padding_check(ref; name = "obc", pad = TILE, required = true)
     out = (Qnet = zeros(size(AREA)), Qsw = zeros(size(AREA)), EmPmR = zeros(size(AREA)), saltFlux = zeros(size(AREA)),
            fu = zeros(size(AREA)), fv = zeros(size(AREA)))
     ob = adv.ob
-    ndiff = 0; first_diff = nothing
+    ndiff = 0; first_diff = nothing; all_passes = Vector{Vector{NTuple{4, Float64}}}(); first_uv = nothing
+    win = (px+1:px+REF_NX, py+1:py+REF_NY)
     for n in 1:ref.nsteps
         o = read_mds(dir, "ocn", n - 1)
         forcing = (θ = θ, S = S0, uVel = Z(o["UVEL"]), vVel = Z(o["VVEL"]), eta = Z(o["ETAN"]), Ta = Ta, qa = qa, uwind = uw,
                    vwind = vw, swdown = sw, lwdown = lw, precip = pr, runoff = 0.0)
+        if fill_beyond
+            # the state the wrap shows (the opposite boundary cells now), and the velocities it shows while the
+            # solver runs (the opposite side's boundary values: obcs puts them there before the LSR)
+            J = py+1:py+REF_NY
+            for A in (ice.HEFF, ice.AREA, ice.HSNOW, ice.TICES)
+                A[wW, J] .= A[px+REF_NX, J]; A[wE, J] .= A[px+1, J]
+            end
+            ice.vIce[wW, J] .= bice.east.v[J] .* g.adv.maskS[wW, J]; ice.vIce[wE, J] .= bice.west.v[J] .* g.adv.maskS[wE, J]
+            ice.uIce[wW, J] .= bice.east.u[J] .* g.adv.maskW[wW, J]; ice.uIce[wE+1, J] .= bice.west.u[J] .* g.adv.maskW[wE+1, J]
+        end
+        if second == :ice
+            J = py+1:py+REF_NY
+            for (c, uf, sg) in ((wW - 1, wW - 1, 1.0), (wE + 1, wE + 2, -1.0))
+                m = mask[c, J]
+                ice.HEFF[c, J] .= 1.0 .* m; ice.AREA[c, J] .= 0.9 .* m; ice.HSNOW[c, J] .= 0.1 .* m
+                ice.vIce[c, J] .= -0.2sg .* g.adv.maskS[c, J]; ice.uIce[uf, J] .= 0.2sg .* g.adv.maskW[uf, J]
+            end
+        end
         passes = seaice_step!(ice, forcing, out, g, p, pd, exf; bufs, boundary = bice)
+        push!(all_passes, passes)
+        n == 1 && (first_uv = (ice.uIce[win...], ice.vIce[win...]))
         for (a, b) in zip(passes, ref.passes[n])
             (a[1] == b[1] && a[3] == b[3]) && continue
             ndiff += 1; first_diff === nothing && (first_diff = n)
@@ -464,12 +505,11 @@ function padding_check(ref; name = "obc", pad = TILE, required = true)
             end
         end
     end
-    win = (px+1:px+REF_NX, py+1:py+REF_NY)
     worst = (0.0, "")
     for (f, P, R) in (("SIheff", ice.HEFF, ref.HEFF), ("SIarea", ice.AREA, ref.AREA), ("SIhsnow", ice.HSNOW, ref.HSNOW),
                       ("SIuice", ice.uIce, ref.uIce), ("SIvice", ice.vIce, ref.vIce), ("THETA", θ, ref.θ))
         d = maximum(abs, P[win...] .- R)
-        @printf("    %-8s largest difference from the unpadded port after %d steps: %.3e\n", f, ref.nsteps, d)
+        @printf("    %-8s largest difference from %s after %d steps: %.3e\n", f, against, ref.nsteps, d)
         d > worst[1] && (worst = (d, f))
     end
     outside = maximum(abs, ice.HEFF) == maximum(abs, ice.HEFF[win...]) ? "none" : "SOME"
@@ -478,6 +518,8 @@ function padding_check(ref; name = "obc", pad = TILE, required = true)
     exact = worst[1] == 0 && ndiff == 0
     @printf("SCORE mitgcm_pad %s pad=%dx%d worst_abs=%.2e field=%s solves_differ=%d %s\n", name, px, py, worst...,
             ndiff, required ? (exact ? "PASS" : "FAIL") : (exact ? "INFO(identical)" : "INFO(differs)"))
+    return (; passes = all_passes, HEFF = ice.HEFF[win...], AREA = ice.AREA[win...], HSNOW = ice.HSNOW[win...],
+            uIce = ice.uIce[win...], vIce = ice.vIce[win...], θ = θ[win...], ref.nsteps, first_uv)
 end
 
 function run_all()
@@ -490,6 +532,13 @@ function run_all()
             # which the boundary cell's shear (e12 at its outer corners) reads; land there is a different answer.
             padding_check(r; pad = (0, TILE[2]))
             padding_check(r; pad = (TILE[1], 0), required = false)
+            # the nest's fix (src/mitgcm_sea_ice_component.jl): fill the cells just beyond the boundaries explicitly.
+            # Then they must be the only way what lies beyond reaches the interior: moving ice one column further out
+            # must change nothing. (Filled-padded cannot equal the unpadded run exactly: there the west and east
+            # boundaries' outer faces are the same array element, face 1 = face 81, and the west's value wins.)
+            f = padding_check(r; pad = (TILE[1], 0), fill_beyond = true, required = false)
+            padding_check(f; pad = (TILE[1], 0), fill_beyond = true, second = :ice,
+                          against = "the filled run with land further out")
         end
     end
 end

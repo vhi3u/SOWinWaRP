@@ -76,6 +76,12 @@
 #                  -0.08 m/s) and leaving through the east (u 0.10 m/s), varying along each side; boundary THETA
 #                  -1.80 °C, SALT 34. B-SOSE never ran this (its only open side is the north at ~30°S, without
 #                  ice files): it is how a regional MITgcm nested in B-SOSE treats ice at its sides.
+#   full_mom       `full` with the OCEAN MOVING (momStepping TRUE, added 2026-12-30, stage 4d; viscAh 100 m²/s).
+#                  MITgcm sets momForcing = momStepping .AND. momForcing (set_parms.F), so in every other case
+#                  foFacMom = 0 and oceTAUX/oceTAUY are written as zero: this is the only case that records the stress
+#                  the ocean gets ((1 - A) EXF + A ice-ocean drag). The moving ocean also exercises, for the first
+#                  time, the wind relative to the ocean (useRelativeWind), the ocean velocity in the ice-ocean drag
+#                  and the sea-surface tilt (ETAN != 0). compare_dyn.jl reads ETAN, UVEL, VVEL every step as before.
 # OUTPUT per case (MDS .data/.meta, every 6 hours; MITgcm's own names):
 #   state.*        snapshots: SIarea SIheff SIhsnow SIuice SIvice SItices THETA SIpress
 #   fluxes.*       6-hour means: oceQnet oceQsw oceFWflx oceSflux oceTAUX oceTAUY SIatmQnt SIatmFW SIqnet SIempmr SIsnPrcp
@@ -97,7 +103,7 @@
 # ENV
 #     MITGCM_DIR   MITgcm checkout to use or create (default ~/MITgcm_c68u, cloned at tag checkpoint68u)
 #     OUT          (default output/mitgcm_reference)
-#     CASES        comma-separated subset (default all seven)
+#     CASES        comma-separated subset (default all eight)
 # ==============================================================================================================
 
 const HERE   = @__DIR__
@@ -105,7 +111,7 @@ const REPO   = normpath(joinpath(HERE, "..", ".."))
 const ROOT   = expanduser(get(ENV, "MITGCM_DIR", "~/MITgcm_c68u"))
 const OUT    = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
 const TAG    = "checkpoint68u"
-const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph", "obc"]
+const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph", "obc", "full_mom"]
 const CASES  = haskey(ENV, "CASES") ? String.(split(ENV["CASES"], ",")) : ALL_CASES
 all(in(ALL_CASES), CASES) || error("CASES must be among $(join(ALL_CASES, ", "))")
 
@@ -301,7 +307,7 @@ grid_nml(grid) = grid == :spherical ? """
  delY = $(NY)*5.E3,
  ygOrigin = -110.E3,"""
 
-data_nml(inp, nsteps, grid) = """
+data_nml(inp, nsteps, grid; mom = false) = """
  &PARM01
  tRef = $(inp.T0),
  sRef = $S_REF,
@@ -309,7 +315,7 @@ data_nml(inp, nsteps, grid) = """
  no_slip_bottom = .TRUE.,
  bottomDragQuadratic = 2.E-3,
  viscAr = 1.E-5,
- viscAh = 0.,
+ viscAh = $(mom ? "100." : "0."),
  rhoNil = 1035.,
  rhoConstFresh = 1000.,
  eosType = 'LINEAR',
@@ -319,7 +325,7 @@ data_nml(inp, nsteps, grid) = """
  tempStepping = .TRUE.,
  tempAdvection = .FALSE.,
  saltStepping = .FALSE.,
- momStepping = .FALSE.,
+ momStepping = $(mom ? ".TRUE." : ".FALSE."),
 $(coriolis_nml(grid))
  useJamartWetPoints = .TRUE.,
  rigidLid = .FALSE.,
@@ -441,13 +447,14 @@ pkg_nml(obcs) = " &PACKAGES\n useEXF = .TRUE.,\n useSEAICE = .TRUE.,\n useDiagno
 const EEDATA_NML = " &EEPARMS\n nTx = 1,\n nTy = 1,\n &\n"
 
 const CASE_SPEC = Dict(
-    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian, obcs = false),
-    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian, obcs = false),
-    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false, grid = :cartesian, obcs = false),
-    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :cartesian, obcs = false),
-    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true,  grid = :cartesian, obcs = false),
-    "sph"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical, obcs = false),
-    "obc"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical, obcs = true),
+    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian, obcs = false, mom = false),
+    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian, obcs = false, mom = false),
+    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false, grid = :cartesian, obcs = false, mom = false),
+    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :cartesian, obcs = false, mom = false),
+    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true,  grid = :cartesian, obcs = false, mom = false),
+    "sph"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical, obcs = false, mom = false),
+    "obc"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical, obcs = true, mom = false),
+    "full_mom"      => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :cartesian, obcs = false, mom = true),
 )
 
 # ── 5. run ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -458,7 +465,7 @@ function run_case(name, exes, env)
     mkpath(dir)
     inp = write_inputs(dir, c.season, c.coast ? triangle_depth() : flat_depth(); c.drift)
     nsteps = round(Int, c.days * 86400 / DT)
-    write(joinpath(dir, "data"), data_nml(inp, nsteps, c.grid))
+    write(joinpath(dir, "data"), data_nml(inp, nsteps, c.grid; c.mom))
     write(joinpath(dir, "data.exf"), exf_nml(inp))
     write(joinpath(dir, "data.seaice"), seaice_nml(inp; c.thermo, c.dynamics))
     write(joinpath(dir, "data.diagnostics"), diagnostics_nml(c.dynamics))

@@ -28,8 +28,14 @@
 # the north boundary) so that B-SOSE's 45 x 45 tiles, counted from its own row and column 1, divide them: the LSR then
 # solves exactly B-SOSE's tile blocks. Columns need no padding (90E is B-SOSE column 541 = 12 x 45 + 1, 360 = 8 x 45).
 # tools/mitgcm_reference/compare_dyn.jl checks that land padding beyond the open boundaries changes nothing (SCORE
-# mitgcm_pad). The open boundaries are the nest's outermost cells (west column 1, east column Nx, north row Ny), as a
-# regional MITgcm would place them: their ice is B-SOSE's 5-day ice, linear in time, set after every step.
+# mitgcm_pad, rows). The ice's open boundaries sit ONE CELL INSIDE the nest (west column 2, east column Nx - 1, north
+# row Ny - 1): MITgcm's boundary cell reads the ice one cell beyond it (the shear e12 at its outer corners, and DST3's
+# upwind stencil at its inner face), and in a window of B-SOSE that cell is B-SOSE's. So the outermost column/row
+# holds B-SOSE's ice too (h, a, snow and the velocities on its faces), reset before every step; without it the port
+# wraps periodically and the 90E boundary would read 150E's ice (compare_dyn.jl, mitgcm_pad pad=40x0, 2026-12-30).
+# The boundary cells get B-SOSE's 5-day ice, linear in time, by MITgcm's pkg/obcs rules (after every step).
+# The ice tilt is g·η only (sIceLoadFac 0): MITgcm adds the ice load because its η is pushed down by the ice's weight
+# and the two cancel; our ocean feels no ice weight, so the load term would be a spurious gradient.
 # The grid arrays are MITgcm's own formulas on B-SOSE's face latitudes (spherical_polar_metrics, rSphere 6370 km,
 # rotationPeriod 86164 s).
 #
@@ -224,7 +230,7 @@ function mitgcm_sea_ice(child, g, start_date, end_date; bdir, tile = MITICE_TILE
 
     mask = zeros(Nx, Npy)
     mask[:, j0+1:j0+Ny] .= wet
-    ob = OpenBoundaries(west = 1, east = Nx, north = j0 + Ny)
+    ob = OpenBoundaries(west = 2, east = Nx - 1, north = j0 + Ny - 1)    # one cell in: the outer cells hold B-SOSE's ice
     adv = AdvectionGrid(mask, (dxC = m.dxC, dyC = m.dyC, dxG = m.dxG, dyG = m.dyG, rA = m.rA); ob)
     fCori = 2 * (2π / MITICE_ROTATION) .* sin.(m.yC .* (π / 180))
     dg = DynamicsGrid(adv, (dxF = m.dxF, dyF = m.dyF, dxV = m.dxV, dyU = m.dyU, rAz = m.rAz, rAw = m.rAw, rAs = m.rAs),
@@ -272,7 +278,11 @@ end
 # the start date the clock counts from, kept with the parent records
 const MITICE_START = Ref(DateTime(0))
 
-"""B-SOSE's ice on the open sides at date `d` (linear between the 5-day records), into the device BoundaryIce."""
+"""
+B-SOSE's ice at date `d` (linear between the 5-day records): on the boundary cells (west column 2, east column
+Nx - 1, north row Ny - 1), into the device BoundaryIce, and on the cells beyond them (columns 1 and Nx, row Ny),
+straight into the ice state.
+"""
 function set_mitgcm_boundary!(si::MITgcmIce, d::DateTime)
     MITICE_START[] == DateTime(0) && (MITICE_START[] = d)
     a, w = _bracket(si.parent.dates, d)
@@ -281,13 +291,26 @@ function set_mitgcm_boundary!(si::MITgcmIce, d::DateTime)
     H, A, S, U, V = rec(:H), rec(:A), rec(:S), rec(:U), rec(:V)
     j0, Nx, Ny = si.j0, si.Nx, si.Ny
     padv(v) = (P = zeros(length(si.boundary.west.h)); P[j0+1:j0+Ny] .= v; P)
-    # the cells of each side; the normal velocity on the face between the boundary cell and the interior (MITgcm
-    # puts the same value on both faces of the boundary cell), the along-side velocity on the boundary cell's faces
-    for (dst, h, aa, s, u, v) in ((si.boundary.west, padv(H[1, :]), padv(A[1, :]), padv(S[1, :]), padv(U[2, :]), padv(V[1, :])),
-                                  (si.boundary.east, padv(H[Nx, :]), padv(A[Nx, :]), padv(S[Nx, :]), padv(U[Nx, :]), padv(V[Nx, :])),
-                                  (si.boundary.north, H[:, Ny], A[:, Ny], S[:, Ny], U[:, Ny], V[:, Ny]))
+    # the boundary cells; the normal velocity on the face between the boundary cell and the interior (MITgcm puts
+    # the same value on both faces of the boundary cell), the along-side velocity on the boundary cell
+    for (dst, h, aa, s, u, v) in ((si.boundary.west, padv(H[2, :]), padv(A[2, :]), padv(S[2, :]), padv(U[3, :]), padv(V[2, :])),
+                                  (si.boundary.east, padv(H[Nx-1, :]), padv(A[Nx-1, :]), padv(S[Nx-1, :]), padv(U[Nx-1, :]), padv(V[Nx-1, :])),
+                                  (si.boundary.north, H[:, Ny-1], A[:, Ny-1], S[:, Ny-1], U[:, Ny-1], V[:, Ny-1]))
         copyto!(dst.h, h); copyto!(dst.a, aa); copyto!(dst.sn, s); copyto!(dst.u, u); copyto!(dst.v, v)
     end
+    # beyond them: what the boundary cells' shear and DST3 stencils read. The faces the boundary rules already set
+    # (the beyond cell's face shared with the boundary cell) are left to them.
+    ice = si.ice
+    J = j0+1:j0+Ny
+    setv!(A, I, Jr, v) = (dv = similar(A, length(v)); copyto!(dv, v); view(A, I, Jr) .= dv; nothing)   # host -> device slice
+    for (i, k) in ((1, 1), (Nx, Nx))                         # west and east beyond columns
+        setv!(ice.HEFF, i, J, H[k, :]); setv!(ice.AREA, i, J, A[k, :]); setv!(ice.HSNOW, i, J, S[k, :])
+        setv!(ice.vIce, i, J, V[k, :])
+    end
+    setv!(ice.uIce, 1, J, U[1, :])                            # the west beyond cell's outer face
+    Jn = j0 + Ny                                             # the north beyond row
+    setv!(ice.HEFF, 1:Nx, Jn, H[:, Ny]); setv!(ice.AREA, 1:Nx, Jn, A[:, Ny]); setv!(ice.HSNOW, 1:Nx, Jn, S[:, Ny])
+    setv!(ice.uIce, 1:Nx, Jn, U[:, Ny])
     return nothing
 end
 
@@ -393,7 +416,7 @@ function mitgcm_ice_step!(si::MITgcmIce, cm, Δt)
     t = cm.clock.time
     set_mitgcm_boundary!(si, MITICE_START[] + Millisecond(round(Int, 1000t)))
     p = i156_parameters(; Δt, Δz_surface = si.Δz, ρ₀ = si.ρ₀, ρ_fresh = MITICE_RHO_FRESH, c_ocean = si.c)
-    pd = i156_dynamics(; Δt, ρ₀ = si.ρ₀)
+    pd = i156_dynamics(; Δt, ρ₀ = si.ρ₀, sIceLoadFac = 0.0)      # tilt from g·η only (header)
     passes = seaice_step!(si.ice, si.forcing, si.out, si.grid, p, pd, si.exf; bufs = si.bufs, boundary = si.boundary)
     si.last_passes = passes
     write_mitgcm_ice_fields!(si)
