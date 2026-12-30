@@ -11,9 +11,11 @@
 #   dynamics_step! (wind, tilt from MITgcm's own ETAN, drag on MITgcm's own UVEL/VVEL; LSR on MITgcm's tile layout:
 #     tiles of 40 x 21 cells -- offline_exf_seaice's SIZE.h, 2 x 2 tiles -- with SEAICE_OLx = OLx - 2 = 1)
 #   -> advect_ice! -> reg_ridge (dyn) or reg_ridge + growth and the ocean top cell (full, as compare_thermo.jl)
-# and compares, every 6 hours over ocean cells, the snapshots SIuice SIvice SIheff SIarea SIhsnow SIpress (state)
-# and SIzeta SIeta SIdelta (dyn), plus THETA and SItices in full; and, every step, the LSR solves themselves: the
-# iteration count and the last change of each of the 4 solves (2 Picard passes x u, v) against MITgcm's log.
+# and compares, every 6 hours over ocean cells, the snapshots SIuice SIvice SIheff SIarea SIhsnow (+ THETA, SItices
+# in full) after step n with snapshot n, and SIpress SIzeta SIeta SIdelta from step n + 1 with snapshot n (see
+# run_reference.jl, SNAPSHOT TIMING); and the LSR solves themselves -- iteration count and last change of each of
+# the 4 solves (2 Picard passes x u, v) -- on every step MITgcm logged (every SEAICE_monFreq; deltaT since
+# 2026-12-29).
 #
 # OUTPUT per case: the first step's 4 solves side by side, how many steps' solves differ (and the first one), a
 # daily table of the worst relative difference, the worst per field, and
@@ -44,8 +46,10 @@ const TILE, HALO = (40, 21), (1, 1)
 const TAU_RELAX = 2592000.0
 const T_ICE0 = 273.0
 const DIAG_EVERY = round(Int, 21600 / DT)
-const STATE_FIELDS = ["SIuice", "SIvice", "SIheff", "SIarea", "SIhsnow", "SIpress"]
-const DYN_FIELDS = ["SIzeta", "SIeta", "SIdelta"]
+# the state at the end of step n is in snapshot n; what the dynamics computes inside step n + 1 is ALSO in
+# snapshot n (MITgcm switches a snapshot on at the start of the step that begins at its time)
+const STATE_FIELDS = ["SIuice", "SIvice", "SIheff", "SIarea", "SIhsnow"]
+const DYN_FIELDS = ["SIpress", "SIzeta", "SIeta", "SIdelta"]
 const DAILY_FIELDS = ["SIuice", "SIvice", "SIheff", "SIarea", "SIpress", "SIzeta", "SIdelta"]
 
 """MITgcm's LSR log lines, in order: (ipass, :u/:v, iters, change)."""
@@ -101,33 +105,53 @@ function run_case(name)
 
     ref_solves = logged_solves(joinpath(dir, "output.txt"))
     nref = length(ref_solves)
-    nref == 4 * nsteps || println("  note: $(nref) LSR log lines for $(nsteps) steps (expected $(4nsteps))")
-    nsolve_diff = 0; first_diff = nothing; worst_dS = 0.0; k = 0
+    monf = something(namelist_value(joinpath(dir, "data.seaice"), "SEAICE_monFreq"),
+                     namelist_value(joinpath(dir, "data"), "monitorFreq"))
+    logged(n) = isapprox(rem((n - 1) * DT, monf), 0; atol = 1e-6)      # printResidual: start time a multiple
+    nlogged = count(logged, 1:nsteps)
+    println("  MITgcm logged the LSR every $(monf) s: $(nlogged) steps, $(nref) solves")
+    nref == 4 * nlogged || println("  note: expected $(4nlogged) solve lines")
+    nsolve_diff = 0; first_diff = nothing; worst_dS = 0.0; k = 0; ncompared = 0
+    step_rows = Tuple{Int, Vector{NTuple{4, Float64}}, Vector{Tuple{Int, Symbol, Int, Float64}}}[]
 
     worst = Dict{String, Tuple{Float64, Float64}}()
     daily = Dict{Int, Dict{String, Float64}}()
-    first_out = nothing
+    first_out = nothing; dyn_first = nothing
     for n in 1:nsteps
         o = read_mds(dir, "ocn", n - 1)
         passes = dynamics_step!(uIce, vIce, w, HEFF, AREA, HSNOW, uw, vw, o["ETAN"], o["UVEL"], o["VVEL"], g, pd)
-        # the 4 solves against the log
-        for (ip, (iu, dU, iv, dV)) in enumerate(passes), (comp, it, d) in ((:u, iu, dU), (:v, iv, dV))
-            k += 1
-            k <= nref || continue
-            rp, rc, rit, rd = ref_solves[k]
-            (rp == ip && rc == comp) || error("log out of step at solve $k (step $n): $(ref_solves[k])")
-            worst_dS = max(worst_dS, abs(d - rd) / max(abs(rd), 1e-30))
-            if rit != Int(it)
-                nsolve_diff += 1
-                first_diff === nothing && (first_diff = (n, ip, comp, Int(it), rit))
+        # the 4 solves against the log, on the steps MITgcm logged
+        if logged(n) && k + 4 <= nref
+            mine = ref_solves[k+1:k+4]
+            length(step_rows) < 6 && push!(step_rows, (n, passes, mine))
+            for (ip, (iu, dU, iv, dV)) in enumerate(passes), (comp, it, d) in ((:u, iu, dU), (:v, iv, dV))
+                k += 1; ncompared += 1
+                rp, rc, rit, rd = ref_solves[k]
+                (rp == ip && rc == comp) || error("log out of step at solve $k (step $n): $(ref_solves[k])")
+                worst_dS = max(worst_dS, abs(d - rd) / max(abs(rd), 1e-30))
+                if rit != Int(it)
+                    nsolve_diff += 1
+                    first_diff === nothing && (first_diff = (n, ip, comp, Int(it), rit))
+                end
             end
         end
-        if n == 1 && nref >= 4
-            println("  step 1 solves (iterations, last change), port | MITgcm:")
-            for (ip, (iu, dU, iv, dV)) in enumerate(passes)
-                r = ref_solves[4ip-3:4ip-2]
-                @printf("    pass %d  u %4d %.6e | %4d %.6e   v %4d %.6e | %4d %.6e\n", ip, iu, dU, r[1][3], r[1][4],
-                        iv, dV, r[2][3], r[2][4])
+        # what the dynamics computed inside this step is in snapshot n - 1
+        if (n - 1) % DIAG_EVERY == 0 && isfile(joinpath(dir, string("dyn.", lpad(n - 1, 10, '0'), ".data")))
+            refs = merge(read_mds(dir, "state", n - 1), read_mds(dir, "dyn", n - 1))
+            portd = Dict("SIpress" => w.press, "SIzeta" => w.zeta, "SIeta" => w.eta, "SIdelta" => w.deltaC)
+            day = (n - 1) * DT / 86400
+            row = get!(daily, round(Int, day * 4), Dict{String, Float64}())
+            for f in DYN_FIELDS
+                haskey(refs, f) || continue
+                R = refs[f]
+                scale = maximum(abs, R[ocean])
+                err = maximum(abs(portd[f][I] - R[I]) for I in ocean)
+                rel = scale > 0 ? err / scale : err
+                row[f] = rel
+                (!haskey(worst, f) || rel > worst[f][1]) && (worst[f] = (rel, day))
+            end
+            if dyn_first === nothing
+                dyn_first = (Dict(f => copy(portd[f]) for f in DYN_FIELDS), refs, row)
             end
         end
         advect_ice!(HEFF, AREA, HSNOW, uIce, vIce, adv, DT)
@@ -156,13 +180,11 @@ function run_case(name)
 
         day = n * DT / 86400
         port = Dict{String, Matrix{Float64}}("SIuice" => uIce, "SIvice" => vIce, "SIheff" => HEFF, "SIarea" => AREA,
-                                             "SIhsnow" => HSNOW, "SIpress" => w.press, "SIzeta" => w.zeta,
-                                             "SIeta" => w.eta, "SIdelta" => w.deltaC, "THETA" => θ,
+                                             "SIhsnow" => HSNOW, "THETA" => θ,
                                              "SItices" => [sum(t) / N for t in TICES])
         refs = read_mds(dir, "state", n)
-        isfile(joinpath(dir, string("dyn.", lpad(n, 10, '0'), ".data"))) && merge!(refs, read_mds(dir, "dyn", n))
-        fields = vcat(STATE_FIELDS, DYN_FIELDS, thermo ? ["THETA", "SItices"] : String[])
-        row = Dict{String, Float64}()
+        fields = vcat(STATE_FIELDS, thermo ? ["THETA", "SItices"] : String[])
+        row = get!(daily, round(Int, day * 4), Dict{String, Float64}())
         for f in fields
             haskey(refs, f) || continue
             R = refs[f]
@@ -174,13 +196,18 @@ function run_case(name)
             row[f] = rel
             (!haskey(worst, f) || rel > worst[f][1]) && (worst[f] = (rel, day))
         end
-        first_out === nothing && (first_out = (Dict(f => copy(port[f]) for f in keys(row)), refs, row))
-        daily[round(Int, day * 4)] = row
+        first_out === nothing && (first_out = (Dict(f => copy(port[f]) for f in fields if haskey(row, f)), refs,
+                                               Dict(f => row[f] for f in fields if haskey(row, f))))
     end
     isempty(daily) && return println("  no MITgcm snapshots found in $dir")
 
+    println("  LSR solves on the first logged steps (iterations, last change), port | MITgcm:")
+    for (n, passes, r) in step_rows, (ip, (iu, dU, iv, dV)) in enumerate(passes)
+        @printf("    step %4d pass %d  u %4d %.6e | %4d %.6e   v %4d %.6e | %4d %.6e\n", n, ip, iu, dU,
+                r[2ip-1][3], r[2ip-1][4], iv, dV, r[2ip][3], r[2ip][4])
+    end
     @printf("  LSR solves: %d of %d differ in iteration count%s; worst relative difference of the last change %.1e\n",
-            nsolve_diff, min(k, nref), first_diff === nothing ? "" :
+            nsolve_diff, ncompared, first_diff === nothing ? "" :
             @sprintf(" (first: step %d pass %d %s: port %d, MITgcm %d)", first_diff...), worst_dS)
     println("\n  worst relative difference, once a day (|port - MITgcm|max / |MITgcm|max over ocean cells):")
     @printf("  %5s", "day"); foreach(f -> @printf(" %9s", f), DAILY_FIELDS); println()
@@ -199,7 +226,8 @@ function run_case(name)
     wv, wd = worst[wf]
     verdict = (wv < 1e-9 && nsolve_diff == 0) ? "PASS" : wv < 1e-4 ? "CHECK" : "FAIL"
     if verdict != "PASS"
-        port1, refs1, row1 = first_out
+        port1, refs1, row1 = (dyn_first !== nothing && maximum(values(dyn_first[3])) > maximum(values(first_out[3]))) ?
+                             dyn_first : first_out
         f1 = argmax(f -> row1[f], collect(keys(row1)))
         errs = [abs(port1[f1][I] - refs1[f1][I]) for I in ocean]
         neighbourhood(f1, port1[f1], refs1[f1], ocean[argmax(errs)])

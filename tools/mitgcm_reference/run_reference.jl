@@ -69,7 +69,12 @@
 #   ocn.*          dyn and full only, a snapshot EVERY STEP: ETAN UVEL VVEL. The ice dynamics reads the sea surface
 #                  height (tilt) and the ocean's top velocity (drag) every step, so compare_dyn.jl feeds the port
 #                  the same ones (added 2026-12-29, stage 3; ~60 MB for full).
-# The log (output.txt) also has every LSR solve: " SEAICE_LSR (ipass= 1) iters,dU,Resid= ..." (debugLevel 2).
+# The log (output.txt) has the LSR solves (" SEAICE_LSR (ipass= 1) iters,dU,Resid= ...", debugLevel 2) on
+# SEAICE_monFreq steps only, so dyn and full set SEAICE_monFreq = deltaT: every solve is logged (only printing;
+# SEAICE_RESIDUAL does not touch the solution).
+# SNAPSHOT TIMING (pkg/diagnostics, forward_step.F): a snapshot is switched on at the START of the step that
+# begins at its time, so the file labelled iteration n holds the state at the end of step n (SIuice, SIheff, ETAN,
+# ...) but what the sea ice computes inside step n + 1 (SIzeta, SIeta, SIdelta, SIpress, the stresses).
 # plus each case's output.txt (MITgcm's log: a build without MPI writes it to standard output, not STDOUT.0000) and
 # its inputs. A case whose log does not end with "Execution ended Normally" stops the script.
 #
@@ -320,6 +325,7 @@ seaice_nml(inp; thermo, dynamics) = """
  SEAICE_strength = 15.0e3,
  SEAICE_cStar = 15.,
  usePW79thermodynamics = $(thermo ? ".TRUE." : ".FALSE."),
+$(dynamics ? " SEAICE_monFreq = $DT,\n" : "")
  SEAICEuseDYNAMICS = $(dynamics ? ".TRUE." : ".FALSE."),
  AreaFile = '$(inp.area)',
  HeffFile = '$(inp.heff)',
