@@ -71,6 +71,47 @@ function check_parameters(dir, p)
     end
 end
 
+# PROBE (first output only): every field at three cells, MITgcm beside the port, the reference's initial state, and
+# MITgcm's own EXF monitor (%MON exf_*, first block) beside the port's EXF fluxes at step 1 over ocean cells.
+function probe(dir, port, refs, exf1, sz)
+    nx, ny = sz
+    cells = [("ice (40,20)", CartesianIndex(nx ÷ 2, 20)), ("ice edge (40,36)", CartesianIndex(nx ÷ 2, ny - 6)),
+             ("north row (40,40)", CartesianIndex(nx ÷ 2, ny - 2))]
+    println("\n  PROBE after the first 6 hours (port | MITgcm):")
+    @printf("  %-9s", "field"); foreach(c -> @printf(" %31s", c[1]), cells); println()
+    for f in vcat(SNAP_FIELDS, MEAN_FIELDS)
+        haskey(refs, f) || continue
+        @printf("  %-9s", f)
+        foreach(c -> @printf(" %15.7g|%-15.7g", port[f][c[2]], refs[f][c[2]]), cells)
+        println()
+    end
+    if 0 in mds_iterations(dir, "state")
+        d0 = read_mds(dir, "state", 0)
+        print("  MITgcm initial state:")
+        foreach(f -> haskey(d0, f) && @printf(" %s %.6g/%.6g/%.6g", f, (d0[f][c[2]] for c in cells)...),
+                ["SIarea", "SIheff", "SIhsnow", "SItices", "THETA"])
+        println()
+    end
+    log = joinpath(dir, "output.txt")
+    mons = Dict{String, Float64}()
+    if isfile(log)
+        for l in eachline(log)
+            m = match(r"%MON (exf_\w+)\s*=\s*([-+0-9.E]+)", l)
+            m === nothing && continue
+            haskey(mons, m.captures[1]) && break                    # first block only
+            mons[m.captures[1]] = parse(Float64, m.captures[2])
+        end
+    end
+    println("  EXF at the start: MITgcm %MON (max/min/mean) | port step 1 over ocean cells (max/min/mean)")
+    for k in ("hflux", "swflux", "lwflux", "hs", "hl", "evap")
+        v = get(exf1, k, Float64[])
+        r = [get(mons, "exf_$(k)_$s", NaN) for s in ("max", "min", "mean")]
+        pv = isempty(v) ? fill(NaN, 3) : [maximum(v), minimum(v), sum(v) / length(v)]
+        @printf("    %-7s %11.5g %11.5g %11.5g | %11.5g %11.5g %11.5g\n", k, r..., pv...)
+    end
+    isempty(mons) && println("    (no %MON exf_ lines in output.txt)")
+end
+
 function run_case(name)
     dir = joinpath(OUT, name)
     isdir(dir) || return println("$name: no $dir (run run_reference.jl first)")
@@ -96,11 +137,18 @@ function run_case(name)
     worst = Dict{String, Tuple{Float64, Float64}}()     # field => (rel, day)
     daily = Dict{Int, Dict{String, Float64}}()
     nfound = 0
+    exf1 = Dict{String, Vector{Float64}}()              # the port's EXF fluxes at step 1, for the probe
 
     for n in 1:nsteps
         θnew = copy(θ)
         for I in ocean
             ow = exf_open_water(θ[I], Ta[I], qa[I], uw[I], vw[I], sw[I], lw[I], exf)
+            if n == 1
+                for (k, v) in (("hflux", ow.Qnet), ("swflux", ow.Qsw), ("lwflux", ow.lwflux), ("hs", ow.hs),
+                               ("hl", ow.hl), ("evap", ow.evap))
+                    push!(get!(exf1, k, Float64[]), v)
+                end
+            end
             atm = (Ta = Ta[I], qa = qa[I], u = uw[I], v = vw[I], swdown = sw[I], lwdown = lw[I], precip = pr[I],
                    runoff = 0.0)
             r = thermodynamic_step(HEFF[I], AREA[I], HSNOW[I], TICES[I], θ[I], S0, 0.0, 0.0, atm, ow, 1.0, p)
@@ -143,6 +191,7 @@ function run_case(name)
             (!haskey(worst, f) || rel > worst[f][1]) && (worst[f] = (rel, day))
         end
         daily[round(Int, day * 4)] = row
+        n == DIAG_EVERY && probe(dir, port, refs, exf1, size(AREA))
         foreach(f -> fill!(means[f], 0), MEAN_FIELDS)
     end
 
