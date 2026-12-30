@@ -25,9 +25,14 @@
 #                       grid to interpolate from, so they stay off.
 #   CPP_OPTIONS.h       checkpoint68u's own with SHORTWAVE_HEATING defined, as B-SOSE's: the open-water growth then
 #                       leaves out the shortwave that passes the top ocean cell (SEAICE_SWFrac).
+#   SEAICE_SIZE.h       checkpoint68u's package default, nITD = 7, which is what B-SOSE builds with (its code_bling
+#                       has no SEAICE_SIZE.h). offline_exf_seaice's own sets nITD = 1, and i156's SEAICE_multDim = 7
+#                       then writes 7 categories into 1-category arrays: checkpoint68u does not check, the run ends
+#                       "normally" with corrupt memory (the 2026-12-29 references: zero air-ice heat flux, SItices 78
+#                       or 156 K, SIatmFW -273.15). Added 2026-12-29; inspect.jl now flags impossible SItices.
 #   DIAGNOSTICS_SIZE.h  room for 60 fields instead of 20.
 # (added 2026-12-29, after the first good run: delete nothing, the script sees code/ is newer and rebuilds.)
-# The test's own code/ supplies SIZE.h, SEAICE_SIZE.h and packages.conf (exf, seaice, diagnostics; thsice is built but
+# The test's own code/ supplies SIZE.h and packages.conf (exf, seaice, diagnostics; thsice is built but
 # not used). Compiler: gfortran with MITgcm's linux_amd64_gfortran options (big-endian I/O). If gfortran is not on
 # the PATH the script tries `module load gcc`.
 #

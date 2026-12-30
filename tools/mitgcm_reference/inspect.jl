@@ -31,6 +31,7 @@ function inspect_case(name)
     println("\n══ $name: $(length(its)) snapshots, iterations $(first(its))-$(last(its)) ══")
     @printf("  %6s %8s %9s %9s %9s %9s %9s\n", "day", "area", "heff m", "hsnow m", "THETA °C", "mean|u|", "max|u|")
     vol = Float64[]; umax = 0.0; uvmax = 0.0
+    tbad = 0                                            # ice-surface temperatures outside 200-273.16 K under ice
     for it in its
         d = read_mds(dir, "state", it)
         day = it * 1200 / 86400
@@ -38,6 +39,9 @@ function inspect_case(name)
         speed = sqrt.(u .^ 2 .+ v .^ 2)
         umax = max(umax, maximum(speed)); uvmax = max(uvmax, maximum(abs, u), maximum(abs, v))
         push!(vol, mean_over(d["SIheff"]))
+        if haskey(d, "SItices")
+            tbad += count(I -> d["SIarea"][I] > 0 && !(200 < d["SItices"][I] < 273.16), ocean)
+        end
         (it == first(its) || isapprox(day, round(day); atol = 1e-6)) || continue
         @printf("  %6.2f %8.4f %9.5f %9.5f %9.5f %9.5f %9.5f\n", day, mean_over(d["SIarea"]), vol[end],
                 mean_over(d["SIhsnow"]), mean_over(d["THETA"]), mean_over(speed), maximum(speed))
@@ -50,6 +54,10 @@ function inspect_case(name)
     else
         ok = umax > 1e-3 && uvmax <= CLIP + 1e-12
         what = @sprintf("max ice speed %.4f m/s, max |u|,|v| %.6f (clip %.2f)", umax, uvmax, CLIP)
+    end
+    if tbad > 0
+        ok = false
+        what *= "; $tbad ice cells with SItices outside 200-273.16 K (corrupt run: check nITD >= SEAICE_multDim)"
     end
     println("SCORE mitgcm_reference $name $(ok ? "PASS" : "FAIL") $what")
 end
