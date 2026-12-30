@@ -103,8 +103,8 @@ function seaice_step!(ice, f, out, g::DynamicsGrid, p::SeaIceParameters, pd::Dyn
     advect_ice!(ice.HEFF, ice.AREA, ice.HSNOW, ice.uIce, ice.vIce, adv, pd.Δt; work = bufs.adv)
     if thermodynamics
         ice_thermodynamics!(ice.HEFF, ice.AREA, ice.HSNOW, ice.TICES, out.Qnet, out.Qsw, out.EmPmR, out.saltFlux,
-                            f.θ, f.S, ice.uIce, ice.vIce, f.Ta, f.qa, bufs.urel, bufs.vrel, f.swdown, f.lwdown,
-                            f.precip, f.runoff, adv.maskC, p, exf)
+                            f.θ, f.S, ice.uIce, ice.vIce, f.Ta, f.qa, f.uwind, f.vwind, f.swdown, f.lwdown,
+                            f.precip, f.runoff, adv.maskC, p, exf; urel = bufs.urel, vrel = bufs.vrel)
     else
         ice_reg_ridge!(ice.HEFF, ice.AREA, ice.HSNOW, ice.TICES, p)
     end

@@ -338,7 +338,7 @@ end
 @inline _at(x::AbstractArray, i, j) = @inbounds x[i, j]
 
 @kernel function _ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
-                                      Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf)
+                                      Ta, qa, uwind, vwind, urel, vrel, swdown, lwdown, precip, runoff, mask, p, exf)
     i, j = @index(Global, NTuple)
     Nx, Ny = size(HEFF)
     @inbounds if mask[i, j] > 0
@@ -347,7 +347,9 @@ end
         θij = θ[i, j]
         Taij, qaij, uw, vw = _at(Ta, i, j), _at(qa, i, j), _at(uwind, i, j), _at(vwind, i, j)
         sw, lw = _at(swdown, i, j), _at(lwdown, i, j)
-        ow = exf_open_water(θij, Taij, qaij, uw, vw, sw, lw, exf)
+        # open water: EXF's wind relative to the ocean (exf_wind.F); over the ice (atm.u, atm.v): the wind itself,
+        # from which thermodynamic_step takes the ice velocity (seaice_growth.F, useRelativeWind)
+        ow = exf_open_water(θij, Taij, qaij, _at(urel, i, j), _at(vrel, i, j), sw, lw, exf)
         atm = (Ta = Taij, qa = qaij, u = uw, v = vw, swdown = sw, lwdown = lw, precip = _at(precip, i, j),
                runoff = _at(runoff, i, j))
         r = thermodynamic_step(HEFF[i, j], AREA[i, j], HSNOW[i, j], TICES[i, j], θij, _at(S, i, j), ui, vi, atm, ow,
@@ -359,19 +361,20 @@ end
 
 """
     ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
-                        Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf)
+                        Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf; urel = uwind, vrel = vwind)
 
 `thermodynamic_step` on every ocean cell (`mask > 0`; land cells are left alone), with EXF's open-water fluxes
-from `θ` (`exf_open_water`, wind `uwind`, `vwind`), the ice velocity on the faces (`uIce`, `vIce`) averaged to the
+from `θ` (`exf_open_water`, with the wind relative to the ocean `urel`, `vrel`; over the ice the wind `uwind`,
+`vwind` relative to the ice, as seaice_growth.F: never the ocean-relative wind there), the ice velocity on the faces (`uIce`, `vIce`) averaged to the
 centre for the ice-ocean heat flux. Updates the ice in place and writes the fluxes into the ocean (`Qnet`, `Qsw`,
 `EmPmR`, `saltFlux`, MITgcm's signs). The forcing (`S`, `Ta`, ... `runoff`) may be fields or constants. `TICES`
 holds an NTuple of the category surface temperatures per cell.
 """
 function ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
                              Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p::SeaIceParameters,
-                             exf::ExfParameters)
+                             exf::ExfParameters; urel = uwind, vrel = vwind)
     launch!(_ice_thermodynamics!, HEFF, size(HEFF), HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S,
-            uIce, vIce, Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf)
+            uIce, vIce, Ta, qa, uwind, vwind, urel, vrel, swdown, lwdown, precip, runoff, mask, p, exf)
     return HEFF, AREA, HSNOW
 end
 
