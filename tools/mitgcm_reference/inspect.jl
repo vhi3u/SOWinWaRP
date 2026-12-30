@@ -8,6 +8,9 @@
 # built to do:
 #   thermo_winter  ice volume grows                    thermo_summer  ice volume falls
 #   dyn, full      ice moves, and |u|, |v| <= 0.40 m/s everywhere (i156's SEAICE_clipVelocities)
+#   adv            the ice moves (the thickness field changes by > 1 cm somewhere) and its volume changes by < 1e-3
+#                  (the flux form conserves it; scheme 30 has no limiter, so it undershoots below zero at sharp
+#                  edges and reg_ridge sets those cells back to zero, which adds a little)
 # and a SCORE line per case:  SCORE mitgcm_reference <case> <PASS|FAIL> <what>
 #
 # ENV  OUT (default output/mitgcm_reference)
@@ -31,6 +34,7 @@ function inspect_case(name)
     println("\n══ $name: $(length(its)) snapshots, iterations $(first(its))-$(last(its)) ══")
     @printf("  %6s %8s %9s %9s %9s %9s %9s\n", "day", "area", "heff m", "hsnow m", "THETA °C", "mean|u|", "max|u|")
     vol = Float64[]; umax = 0.0; uvmax = 0.0
+    h0 = read_mds(dir, "state", first(its))["SIheff"]; hmove = 0.0
     tbad = 0                                            # ice-surface temperatures outside 200-273.16 K under ice
     for it in its
         d = read_mds(dir, "state", it)
@@ -39,6 +43,7 @@ function inspect_case(name)
         speed = sqrt.(u .^ 2 .+ v .^ 2)
         umax = max(umax, maximum(speed)); uvmax = max(uvmax, maximum(abs, u), maximum(abs, v))
         push!(vol, mean_over(d["SIheff"]))
+        hmove = max(hmove, maximum(abs, d["SIheff"] .- h0))
         if haskey(d, "SItices")
             tbad += count(I -> d["SIarea"][I] > 0 && !(200 < d["SItices"][I] < 273.16), ocean)
         end
@@ -51,6 +56,11 @@ function inspect_case(name)
         want = name == "thermo_winter"
         ok = grows == want
         what = @sprintf("ice volume %.4f -> %.4f m (%s)", vol[1], vol[end], want ? "should grow" : "should fall")
+    elseif name == "adv"
+        dvol = abs(vol[end] - vol[1]) / vol[1]
+        ok = hmove > 0.01 && dvol < 1e-3
+        what = @sprintf("largest thickness change %.4f m, volume %.6f -> %.6f m (relative change %.1e)",
+                        hmove, vol[1], vol[end], dvol)
     else
         ok = umax > 1e-3 && uvmax <= CLIP + 1e-12
         what = @sprintf("max ice speed %.4f m/s, max |u|,|v| %.6f (clip %.2f)", umax, uvmax, CLIP)
@@ -62,4 +72,4 @@ function inspect_case(name)
     println("SCORE mitgcm_reference $name $(ok ? "PASS" : "FAIL") $what")
 end
 
-foreach(inspect_case, ["thermo_winter", "thermo_summer", "dyn", "full"])
+foreach(inspect_case, ["thermo_winter", "thermo_summer", "dyn", "full", "adv"])

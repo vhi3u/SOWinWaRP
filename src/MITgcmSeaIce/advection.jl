@@ -1,0 +1,129 @@
+# advection.jl -- MITgcm checkpoint68u's sea-ice advection as B-SOSE i156 runs it (stage 2).
+#
+# Ported from pkg/seaice/seaice_advdiff.F, pkg/seaice/seaice_advection.F and pkg/generic_advdiff/gad_dst3_adv_x.F,
+# gad_dst3_adv_y.F, for what i156 sets and builds:
+#   SEAICEadvScheme = 30 (ENUM_DST3: third-order direct space-time, NO flux limiter; 33 would be the limited one),
+#   used for HEFF, AREA and HSNOW (SEAICEadvSch* unset, so all take SEAICEadvScheme), SEAICEmultiDimAdvection TRUE
+#   (the default for scheme 30 with generic_advdiff), SEAICE_ITD and SEAICE_VARIABLE_SALINITY off, no diffusion
+#   (SEAICEdiffKh* unset = 0), C grid, no OBCS, not a cubed sphere, OLD_DST3_FORMULATION off.
+#
+# WHAT MITgcm DOES, per field, per step (seaice_model.F: dynsolver -> ADVDIFF -> reg_ridge -> growth):
+#   uTrans = UICE * dyG * SIMaskU,  vTrans = VICE * dxG * SIMaskV            (SIMaskU: both neighbours wet)
+#   X pass: af = DST3 x-flux of the field;   T1 = T0 - dt * maskC / rA * (af(i+1) - af(i))
+#   Y pass: af = DST3 y-flux of T1;          T2 = T1 - dt * maskC / rA * (af(j+1) - af(j))
+#   gFld = (T2 - T0) / dt;   field = HEFFM * (field + dt * gFld)
+# always X first, then Y (nipass = 2, calc_fluxes_X = MOD(ipass,2) == 1: the order does not alternate). The fields
+# are "extensive" (extensiveFld is a PARAMETER .TRUE. in seaice_advection.F): no divergence correction.
+# The DST3 flux through the west face of cell i, with Rj = (T(i) - T(i-1)) * maskW(i) etc. and
+# c = |u dt / dxC|, d0 = (2 - c)(1 - c)/6, d1 = (1 - c^2)/6:
+#   F = ½(U + |U|) (T(i-1) + d0 Rj + d1 Rjm) + ½(U - |U|) (T(i) - d0 Rj - d1 Rjp)
+# MITgcm runs this per tile with a 3-cell halo (the X pass also updates the halo rows the Y pass needs); for a
+# periodic domain that is exactly the periodic-index version below.
+#
+# Here the domain is periodic in both directions (as MITgcm's is without exch2: walls come from land cells) and the
+# grid is uniform (dx, dy): that is the reference channel. Stage 4 swaps in the NumericalEarth grid; the per-face
+# flux function `dst3_flux` is grid-agnostic and GPU-ready.
+
+"""
+    AdvectionGrid(maskC, dx, dy)
+
+A uniform, doubly periodic C grid for the sea-ice advection: `maskC` (HEFFM, 1 ocean / 0 land, size Nx × Ny),
+cell sizes `dx`, `dy` (m). `maskW[i,j]` (SIMaskU) is 1 where cells (i-1,j) and (i,j) are both wet, `maskS[i,j]`
+(SIMaskV) where (i,j-1) and (i,j) are; face (i,j) is the west/south face of cell (i,j), as in MITgcm.
+"""
+struct AdvectionGrid{FT, M}
+    maskC::M
+    maskW::M
+    maskS::M
+    dx::FT
+    dy::FT
+    recip_rA::FT
+    recip_dx::FT
+    recip_dy::FT
+end
+
+function AdvectionGrid(maskC::AbstractMatrix{FT}, dx, dy) where FT
+    Nx, Ny = size(maskC)
+    maskW = [maskC[i, j] * maskC[mod1(i - 1, Nx), j] for i in 1:Nx, j in 1:Ny]
+    maskS = [maskC[i, j] * maskC[i, mod1(j - 1, Ny)] for i in 1:Nx, j in 1:Ny]
+    rA = FT(dx) * FT(dy)
+    return AdvectionGrid(maskC, maskW, maskS, FT(dx), FT(dy), 1 / rA, 1 / FT(dx), 1 / FT(dy))
+end
+
+"""
+    dst3_flux(trans, vel, dt, recip_dc, Tm2, Tm1, T0, Tp1, mm1, m0, mp1)
+
+gad_dst3_adv_x.F (and _y) for one face: the flux of a tracer through the face between the cells holding `Tm1`
+(upstream for positive `trans`) and `T0`, with `Tm2` and `Tp1` the next cells out; `mm1`, `m0`, `mp1` the face
+masks (maskW/maskS) of the faces at i-1, i, i+1; `trans` the volume transport through the face (u dyG SIMaskU),
+`vel` the velocity there, `recip_dc` 1/dxC (1/dyC). MITgcm's operation order, so it agrees to the last bit.
+"""
+@inline function dst3_flux(trans, vel, dt, recip_dc, Tm2, Tm1, T0, Tp1, mm1, m0, mp1)
+    Rjp = (Tp1 - T0) * mp1
+    Rj  = (T0 - Tm1) * m0
+    Rjm = (Tm1 - Tm2) * mm1
+    c = abs(vel * dt * recip_dc)
+    oneSixth = 1 / 6
+    d0 = (2 - c) * (1 - c) * oneSixth
+    d1 = (1 - c * c) * oneSixth
+    return (trans + abs(trans)) / 2 * (Tm1 + (d0 * Rj + d1 * Rjm)) +
+           (trans - abs(trans)) / 2 * (T0 - (d0 * Rj + d1 * Rjp))
+end
+
+"""
+    ice_transports(u, v, g::AdvectionGrid) -> (uTrans, vTrans)
+
+seaice_advdiff.F: uTrans = UICE * (dyG * SIMaskU), vTrans = VICE * (dxG * SIMaskV).
+"""
+ice_transports(u, v, g::AdvectionGrid) = (u .* (g.dy .* g.maskW), v .* (g.dx .* g.maskS))
+
+"""
+    advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (similar(fld), similar(fld), similar(fld)))
+
+One SEAICE_ADVECTION call plus seaice_advdiff.F's update, in place: X pass, then Y pass on the X-updated field, then
+`fld = maskC * (fld + dt * (T2 - fld) / dt)`. `u`, `v` are UICE, VICE on the faces (already masked with SIMaskU/V,
+as seaice_init_varia.F does to uIceFile/vIceFile).
+"""
+function advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (similar(fld), similar(fld), similar(fld)))
+    Nx, Ny = size(fld)
+    af, T1, T2 = work
+    # X pass: the flux through every west face, from the field as it is
+    @inbounds for j in 1:Ny, i in 1:Nx
+        im1, im2, ip1 = mod1(i - 1, Nx), mod1(i - 2, Nx), mod1(i + 1, Nx)
+        af[i, j] = dst3_flux(uTrans[i, j], u[i, j], dt, g.recip_dx, fld[im2, j], fld[im1, j], fld[i, j],
+                             fld[ip1, j], g.maskW[im1, j], g.maskW[i, j], g.maskW[ip1, j])
+    end
+    @inbounds for j in 1:Ny, i in 1:Nx
+        T1[i, j] = fld[i, j] - dt * g.maskC[i, j] * g.recip_rA * (af[mod1(i + 1, Nx), j] - af[i, j])
+    end
+    # Y pass: the flux through every south face, from the X-updated field
+    @inbounds for j in 1:Ny, i in 1:Nx
+        jm1, jm2, jp1 = mod1(j - 1, Ny), mod1(j - 2, Ny), mod1(j + 1, Ny)
+        af[i, j] = dst3_flux(vTrans[i, j], v[i, j], dt, g.recip_dy, T1[i, jm2], T1[i, jm1], T1[i, j],
+                             T1[i, jp1], g.maskS[i, jm1], g.maskS[i, j], g.maskS[i, jp1])
+    end
+    @inbounds for j in 1:Ny, i in 1:Nx
+        T2[i, j] = T1[i, j] - dt * g.maskC[i, j] * g.recip_rA * (af[i, mod1(j + 1, Ny)] - af[i, j])
+    end
+    # seaice_advdiff.F: gFld = (localTij - iceFld)/dt, then fld = HEFFM * (fld + dt * gFld)
+    @inbounds for j in 1:Ny, i in 1:Nx
+        gFld = (T2[i, j] - fld[i, j]) / dt
+        fld[i, j] = g.maskC[i, j] * (fld[i, j] + dt * gFld)
+    end
+    return fld
+end
+
+"""
+    advect_ice!(HEFF, AREA, HSNOW, u, v, g::AdvectionGrid, dt)
+
+seaice_advdiff.F without ITD: HEFF, then AREA, then HSNOW, each with the same transports (the fields do not
+interact during advection). Follow with `reg_ridge` per cell, as seaice_model.F does.
+"""
+function advect_ice!(HEFF, AREA, HSNOW, u, v, g::AdvectionGrid, dt)
+    uTrans, vTrans = ice_transports(u, v, g)
+    work = (similar(HEFF), similar(HEFF), similar(HEFF))
+    for fld in (HEFF, AREA, HSNOW)
+        advect!(fld, u, v, uTrans, vTrans, g, dt; work)
+    end
+    return HEFF, AREA, HSNOW
+end

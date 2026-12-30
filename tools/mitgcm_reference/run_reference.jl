@@ -1,9 +1,9 @@
 # ==============================================================================================================
 # run_reference.jl -- MITgcm checkpoint68u's sea ice, built as B-SOSE built it and run with i156's data.seaice,
-# on four small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
+# on five small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
 # against, field by field.
 #
-#     julia tools/mitgcm_reference/run_reference.jl      # then runs inspect.jl and compare_thermo.jl
+#     julia tools/mitgcm_reference/run_reference.jl      # then runs inspect.jl, compare_thermo.jl, compare_adv.jl
 #
 # Login node: the build is a few minutes of gfortran, and each case is 80 x 42 cells and 1 level and runs in seconds
 # to a minute. No GPU, no Slurm job, no account. Run it again and it rebuilds only what is missing; delete
@@ -55,6 +55,11 @@
 #   dyn            dynamics only, 10 days: winter wind onto the triangular south coast (bathy_3c), 0.5 m ice at 95 %.
 #                  LSR, P*, C*, the 17° turning, air drag, advection scheme 30.
 #   full           thermodynamics and dynamics, 30 days, winter forcing, triangular coast.
+#   adv            advection only, 10 days (added 2026-12-29, stage 2): no thermodynamics, no dynamics, a fixed ice
+#                  velocity from uIceFile/vIceFile -- a uniform drift (0.10, -0.05) m/s onto the triangular coast and
+#                  the south wall plus an eddy (peak 0.15 m/s) -- moving a patchy pack: 90 % with a 11 x 7 open lead,
+#                  thickness varying along the channel, open water in the north rows. Scheme 30 at the edges of
+#                  the pack, the lead and the coast, and reg_ridge capping the area where the drift piles ice up.
 # OUTPUT per case (MDS .data/.meta, every 6 hours; MITgcm's own names):
 #   state.*        snapshots: SIarea SIheff SIhsnow SIuice SIvice SItices THETA SIpress
 #   fluxes.*       6-hour means: oceQnet oceQsw oceFWflx oceSflux oceTAUX oceTAUY SIatmQnt SIatmFW SIqnet SIempmr SIsnPrcp
@@ -67,7 +72,7 @@
 # ENV
 #     MITGCM_DIR   MITgcm checkout to use or create (default ~/MITgcm_c68u, cloned at tag checkpoint68u)
 #     OUT          (default output/mitgcm_reference)
-#     CASES        comma-separated subset (default all four)
+#     CASES        comma-separated subset (default all five)
 # ==============================================================================================================
 
 const HERE   = @__DIR__
@@ -75,7 +80,7 @@ const REPO   = normpath(joinpath(HERE, "..", ".."))
 const ROOT   = expanduser(get(ENV, "MITGCM_DIR", "~/MITgcm_c68u"))
 const OUT    = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
 const TAG    = "checkpoint68u"
-const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full"]
+const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv"]
 const CASES  = haskey(ENV, "CASES") ? String.(split(ENV["CASES"], ",")) : ALL_CASES
 all(in(ALL_CASES), CASES) || error("CASES must be among $(join(ALL_CASES, ", "))")
 
@@ -169,10 +174,27 @@ const FORCING = Dict(
                 precip = 0.0, sst = -1.60, h0 = 1.0, a0 = 0.95, hs0 = 0.20, open_rows = 0),
 )
 
-function write_inputs(dir, season, depth)
+# the adv case's ice velocity on the C grid (u on west faces, v on south faces; MITgcm masks it with SIMaskU/V on
+# reading): a uniform drift onto the coast plus an eddy of radius R cells centred at (X0, Y0)
+const DRIFT, EDDY = (u = 0.10, v = -0.05), (x0 = -20.0, y0 = 28.0, R = 8.0, peak = 0.15)
+function eddy(x, y)
+    dx, dy = x - EDDY.x0, y - EDDY.y0
+    w = EDDY.peak / (EDDY.R / sqrt(2) * exp(-0.5)) * exp(-(dx^2 + dy^2) / EDDY.R^2)   # peak speed at r = R/√2
+    return (-w * dy, w * dx)
+end
+ice_u() = field((i, j) -> DRIFT.u + eddy(xc[i] - 0.5, yc[j])[1])
+ice_v() = field((i, j) -> DRIFT.v + eddy(xc[i], yc[j] - 0.5)[2])
+
+function write_inputs(dir, season, depth; drift = false)
     F = FORCING[season]
     Ta = field((i, j) -> F.Tair + F.dT * sin(π * (1 + 2 * xc[i] / NX)))
     area = field((i, j) -> j == 1 ? 0.0 : j > NY - F.open_rows ? 0.0 : F.a0)
+    heff, hsnow = F.h0 .* area, F.hs0 .* area
+    if drift                                            # a patchy pack: a lead, thickness varying along x
+        area = field((i, j) -> (50 <= i <= 60 && 10 <= j <= 16) ? 0.0 : area[i, j])
+        heff = field((i, j) -> area[i, j] * (F.h0 + 0.3 * sin(2π * xc[i] / NX)))
+        hsnow = field((i, j) -> area[i, j] * F.hs0 * (1 + 0.5 * cos(2π * yc[j] / NY)))
+    end
     return (bathy = write_field(dir, "bathy.bin", depth),
             tair = write_field(dir, "tair.bin", Ta),
             qa = write_field(dir, "qa.bin", humidity.(Ta, F.rh)),
@@ -183,8 +205,10 @@ function write_inputs(dir, season, depth)
             precip = write_field(dir, "precip.bin", fill(F.precip, NX, NY)),
             sst = write_field(dir, "sst.bin", fill(F.sst, NX, NY)),
             area = write_field(dir, "area0.bin", area),
-            heff = write_field(dir, "heff0.bin", F.h0 .* area),
-            hsnow = write_field(dir, "hsnow0.bin", F.hs0 .* area),
+            heff = write_field(dir, "heff0.bin", heff),
+            hsnow = write_field(dir, "hsnow0.bin", hsnow),
+            uice = drift ? write_field(dir, "uice0.bin", ice_u()) : nothing,
+            vice = drift ? write_field(dir, "vice0.bin", ice_v()) : nothing,
             T0 = F.sst)
 end
 
@@ -296,7 +320,7 @@ seaice_nml(inp; thermo, dynamics) = """
  AreaFile = '$(inp.area)',
  HeffFile = '$(inp.heff)',
  HsnowFile = '$(inp.hsnow)',
- &
+$(inp.uice === nothing ? "" : " uIceFile = '$(inp.uice)',\n vIceFile = '$(inp.vice)',\n") &
  &SEAICE_PARM02
  &
  &SEAICE_PARM03
@@ -330,10 +354,11 @@ const PKG_NML    = " &PACKAGES\n useEXF = .TRUE.,\n useSEAICE = .TRUE.,\n useDia
 const EEDATA_NML = " &EEPARMS\n nTx = 1,\n nTy = 1,\n &\n"
 
 const CASE_SPEC = Dict(
-    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false),
-    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false),
-    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true),
-    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true),
+    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false),
+    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false),
+    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false),
+    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false),
+    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true),
 )
 
 # ── 5. run ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -342,7 +367,7 @@ function run_case(name, exe, env)
     dir = joinpath(OUT, name)
     isdir(dir) && rm(dir; recursive = true)
     mkpath(dir)
-    inp = write_inputs(dir, c.season, c.coast ? triangle_depth() : flat_depth())
+    inp = write_inputs(dir, c.season, c.coast ? triangle_depth() : flat_depth(); c.drift)
     nsteps = round(Int, c.days * 86400 / DT)
     write(joinpath(dir, "data"), data_nml(inp, nsteps))
     write(joinpath(dir, "data.exf"), exf_nml(inp))
@@ -365,8 +390,8 @@ exe = build(env)
 foreach(c -> run_case(c, exe, env), CASES)
 @info "reference cases done: $(join(CASES, ", ")) in $OUT"
 
-# what the cases did (inspect.jl), then the port's thermodynamics against them (compare_thermo.jl), each in its own
-# process with the same OUT
-for script in ("inspect.jl", "compare_thermo.jl")
+# what the cases did (inspect.jl), then the port against them (compare_thermo.jl: thermodynamics; compare_adv.jl:
+# advection), each in its own process with the same OUT
+for script in ("inspect.jl", "compare_thermo.jl", "compare_adv.jl")
     run(addenv(`$(Base.julia_cmd()) --startup-file=no $(joinpath(HERE, script))`, "OUT" => OUT))
 end
