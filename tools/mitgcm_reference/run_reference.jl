@@ -47,7 +47,8 @@
 #   budget.*       6-hour means: SIdHbOCN SIdHbATC SIdHbATO SIdHbFLO SIdAbATO SIdAbATC SIdAbOCN SIdSbATC SIdSbOCN
 #                  SIaQbOCN SIaQbATC SIaQbATO (growth and area terms by cause)
 #   dyn.*          snapshots: SIzeta SIeta SIdelta SIshear SIlsrRe SItaux SItauy SIatmTx SIatmTy
-# plus each case's STDOUT.0000 and its inputs. A case that does not end in "NORMAL END" stops the script.
+# plus each case's output.txt (MITgcm's log: a build without MPI writes it to standard output, not STDOUT.0000) and
+# its inputs. A case whose log does not end with "Execution ended Normally" stops the script.
 #
 # ENV
 #     MITGCM_DIR   MITgcm checkout to use or create (default ~/MITgcm_c68u, cloned at tag checkpoint68u)
@@ -329,10 +330,10 @@ function run_case(name, exe, env)
     @info "$name: $(c.days) days, $nsteps steps"
     t = @elapsed ok = success(pipeline(setenv(Cmd(`$exe`; dir), env);
                                        stdout = joinpath(dir, "output.txt"), stderr = joinpath(dir, "error.txt")))
-    so = joinpath(dir, "STDOUT.0000")
-    ended = isfile(so) && occursin("NORMAL END", read(so, String))
-    (ok && ended) || error("$name did not end normally: see $dir/STDOUT.0000, output.txt, error.txt")
-    @info "$name: NORMAL END in $(round(t; digits = 1)) s -> $dir"
+    log = joinpath(dir, "output.txt")
+    ended = isfile(log) && occursin("Execution ended Normally", read(log, String))
+    (ok && ended) || error("$name did not end normally: see $dir/output.txt and error.txt")
+    @info "$name: ended normally in $(round(t; digits = 1)) s -> $dir"
 end
 
 checkout()
