@@ -27,7 +27,7 @@
 
 module MITgcmSeaIce
 
-using KernelAbstractions: @kernel, @index, get_backend
+using KernelAbstractions: @kernel, @index, @localmem, @synchronize, get_backend
 import KernelAbstractions as KA
 import Adapt
 
