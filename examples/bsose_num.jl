@@ -43,7 +43,7 @@
 # background mixing, Hammond & Jones meltwater (which B-SOSE prescribes). Before the first run, on the login node:
 #     julia --project=. tools/hammond_jones_freshwater.jl bsose
 #
-# OUTPUT in output/bsose_mwe/: _surface, _free_surface, _surface_fluxes, _sea_ice, _sea_ice_fluxes (daily) and _eke
+# OUTPUT in output/bsose_num/: _surface, _free_surface, _surface_fluxes, _sea_ice, _sea_ice_fluxes (daily) and _eke
 # (30-day full-depth means of u, v, T, S). The diagnostics queue after the run, against B-SOSE and observations.
 
 ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"   # a tool reading the output must not kill the run
