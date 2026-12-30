@@ -54,6 +54,13 @@ struct AdvectionGrid{M}
     recip_rA::M
 end
 
+Adapt.adapt_structure(to, g::AdvectionGrid) =
+    AdvectionGrid(Adapt.adapt(to, g.maskC), Adapt.adapt(to, g.maskW), Adapt.adapt(to, g.maskS),
+                  Adapt.adapt(to, g.maskInC), Adapt.adapt(to, g.maskInW), Adapt.adapt(to, g.maskInS),
+                  Adapt.adapt(to, g.maskLocW), Adapt.adapt(to, g.maskLocS), g.ob, Adapt.adapt(to, g.dxG),
+                  Adapt.adapt(to, g.dyG), Adapt.adapt(to, g.recip_dxC), Adapt.adapt(to, g.recip_dyC),
+                  Adapt.adapt(to, g.recip_rA))
+
 function face_masks(maskC)
     Nx, Ny = size(maskC)
     maskW = [maskC[i, j] * maskC[mod1(i - 1, Nx), j] for i in 1:Nx, j in 1:Ny]
@@ -109,6 +116,49 @@ seaice_advdiff.F: uTrans = UICE * (dyG * SIMaskU), vTrans = VICE * (dxG * SIMask
 """
 ice_transports(u, v, g::AdvectionGrid) = (u .* (g.dyG .* g.maskW), v .* (g.dxG .* g.maskS))
 
+# the X pass: the DST3 flux through every west face, from the field as it is
+@kernel function _dst3_flux_x!(af, fld, u, uTrans, g, dt)
+    i, j = @index(Global, NTuple)
+    Nx = size(fld, 1)
+    @inbounds begin
+        im1, im2, ip1 = mod1(i - 1, Nx), mod1(i - 2, Nx), mod1(i + 1, Nx)
+        af[i, j] = dst3_flux(uTrans[i, j], u[i, j], dt, g.recip_dxC[i, j], fld[im2, j], fld[im1, j], fld[i, j],
+                             fld[ip1, j], g.maskLocW[im1, j], g.maskLocW[i, j], g.maskLocW[ip1, j])
+    end
+end
+
+@kernel function _flux_div_x!(T1, fld, af, g, dt)
+    i, j = @index(Global, NTuple)
+    Nx = size(fld, 1)
+    @inbounds T1[i, j] = fld[i, j] - dt * g.maskInC[i, j] * g.recip_rA[i, j] * (af[mod1(i + 1, Nx), j] - af[i, j])
+end
+
+# the Y pass: the flux through every south face, from the X-updated field
+@kernel function _dst3_flux_y!(af, T1, v, vTrans, g, dt)
+    i, j = @index(Global, NTuple)
+    Ny = size(T1, 2)
+    @inbounds begin
+        jm1, jm2, jp1 = mod1(j - 1, Ny), mod1(j - 2, Ny), mod1(j + 1, Ny)
+        af[i, j] = dst3_flux(vTrans[i, j], v[i, j], dt, g.recip_dyC[i, j], T1[i, jm2], T1[i, jm1], T1[i, j],
+                             T1[i, jp1], g.maskLocS[i, jm1], g.maskLocS[i, j], g.maskLocS[i, jp1])
+    end
+end
+
+@kernel function _flux_div_y!(T2, T1, af, g, dt)
+    i, j = @index(Global, NTuple)
+    Ny = size(T1, 2)
+    @inbounds T2[i, j] = T1[i, j] - dt * g.maskInC[i, j] * g.recip_rA[i, j] * (af[i, mod1(j + 1, Ny)] - af[i, j])
+end
+
+# seaice_advdiff.F: gFld = (localTij - iceFld)/dt, then fld = HEFFM * (fld + dt * gFld)
+@kernel function _advdiff_update!(fld, T2, maskC, dt)
+    i, j = @index(Global, NTuple)
+    @inbounds begin
+        gFld = (T2[i, j] - fld[i, j]) / dt
+        fld[i, j] = maskC[i, j] * (fld[i, j] + dt * gFld)
+    end
+end
+
 """
     advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (similar(fld), similar(fld), similar(fld)))
 
@@ -117,31 +167,13 @@ One SEAICE_ADVECTION call plus seaice_advdiff.F's update, in place: X pass, then
 as seaice_init_varia.F does to uIceFile/vIceFile).
 """
 function advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (similar(fld), similar(fld), similar(fld)))
-    Nx, Ny = size(fld)
     af, T1, T2 = work
-    # X pass: the flux through every west face, from the field as it is
-    @inbounds for j in 1:Ny, i in 1:Nx
-        im1, im2, ip1 = mod1(i - 1, Nx), mod1(i - 2, Nx), mod1(i + 1, Nx)
-        af[i, j] = dst3_flux(uTrans[i, j], u[i, j], dt, g.recip_dxC[i, j], fld[im2, j], fld[im1, j], fld[i, j],
-                             fld[ip1, j], g.maskLocW[im1, j], g.maskLocW[i, j], g.maskLocW[ip1, j])
-    end
-    @inbounds for j in 1:Ny, i in 1:Nx
-        T1[i, j] = fld[i, j] - dt * g.maskInC[i, j] * g.recip_rA[i, j] * (af[mod1(i + 1, Nx), j] - af[i, j])
-    end
-    # Y pass: the flux through every south face, from the X-updated field
-    @inbounds for j in 1:Ny, i in 1:Nx
-        jm1, jm2, jp1 = mod1(j - 1, Ny), mod1(j - 2, Ny), mod1(j + 1, Ny)
-        af[i, j] = dst3_flux(vTrans[i, j], v[i, j], dt, g.recip_dyC[i, j], T1[i, jm2], T1[i, jm1], T1[i, j],
-                             T1[i, jp1], g.maskLocS[i, jm1], g.maskLocS[i, j], g.maskLocS[i, jp1])
-    end
-    @inbounds for j in 1:Ny, i in 1:Nx
-        T2[i, j] = T1[i, j] - dt * g.maskInC[i, j] * g.recip_rA[i, j] * (af[i, mod1(j + 1, Ny)] - af[i, j])
-    end
-    # seaice_advdiff.F: gFld = (localTij - iceFld)/dt, then fld = HEFFM * (fld + dt * gFld)
-    @inbounds for j in 1:Ny, i in 1:Nx
-        gFld = (T2[i, j] - fld[i, j]) / dt
-        fld[i, j] = g.maskC[i, j] * (fld[i, j] + dt * gFld)
-    end
+    nd = size(fld)
+    launch!(_dst3_flux_x!, fld, nd, af, fld, u, uTrans, g, dt)
+    launch!(_flux_div_x!, fld, nd, T1, fld, af, g, dt)
+    launch!(_dst3_flux_y!, fld, nd, af, T1, v, vTrans, g, dt)
+    launch!(_flux_div_y!, fld, nd, T2, T1, af, g, dt)
+    launch!(_advdiff_update!, fld, nd, fld, T2, g.maskC, dt)
     return fld
 end
 
@@ -151,9 +183,9 @@ end
 seaice_advdiff.F without ITD: HEFF, then AREA, then HSNOW, each with the same transports (the fields do not
 interact during advection). Follow with `reg_ridge` per cell, as seaice_model.F does.
 """
-function advect_ice!(HEFF, AREA, HSNOW, u, v, g::AdvectionGrid, dt)
+function advect_ice!(HEFF, AREA, HSNOW, u, v, g::AdvectionGrid, dt;
+                     work = (similar(HEFF), similar(HEFF), similar(HEFF)))
     uTrans, vTrans = ice_transports(u, v, g)
-    work = (similar(HEFF), similar(HEFF), similar(HEFF))
     for fld in (HEFF, AREA, HSNOW)
         advect!(fld, u, v, uTrans, vTrans, g, dt; work)
     end

@@ -17,18 +17,27 @@
 #         DynamicsGrid(adv, metrics, fCori; tanPhiAtU, tanPhiAtV)); checked on run_reference.jl's `sph` case.
 #      4b open boundaries (boundaries.jl): pkg/obcs's sea-ice treatment, prescribed ice on the boundary cells and
 #         prescribed ice velocity on the boundary faces (OpenBoundaries, BoundaryIce); checked on the `obc` case.
-#      4c GPU kernels, 4d the NumericalEarth component, 4e a run. Not yet written.
+#      4c GPU (this file set): every loop is a KernelAbstractions kernel, so the same code runs on the CPU (the
+#         reference checks) and the GPU. Build the grids, workspace and boundary values on the CPU, then move them
+#         with `on_device(x, CuArray)`. The LSR runs one work item per MITgcm tile (its rows are sequential).
+#         Checked by tools/mitgcm_reference/compare_gpu.jl (GPU against CPU, and the LSR's cost on a nest grid).
+#      4d the NumericalEarth component, 4e a run. Not yet written.
 #
-# No dependencies: the module is plain Julia, so the offline check runs on the login node in seconds.
+# Dependencies: KernelAbstractions and Adapt only (both already in the Manifest through Oceananigans).
 
 module MITgcmSeaIce
 
-export SeaIceParameters, ExfParameters, i156_parameters, jerlov_swfrac
-export exf_open_water, solve4temp, reg_ridge, growth, thermodynamic_step
+using KernelAbstractions: @kernel, @index, get_backend
+import KernelAbstractions as KA
+import Adapt
+
+export SeaIceParameters, ExfParameters, i156_parameters, jerlov_swfrac, on_device
+export exf_open_water, solve4temp, reg_ridge, growth, thermodynamic_step, ice_thermodynamics!, ice_reg_ridge!
 export OpenBoundaries, BoundaryIce, has_open_boundaries, interior_masks, apply_boundary_velocity!, apply_boundary_ice!
 export AdvectionGrid, dst3_flux, ice_transports, advect!, advect_ice!
-export DynamicsParameters, i156_dynamics, DynamicsGrid, DynamicsWorkspace, dynamics_step!, ocean_stress!
+export DynamicsParameters, i156_dynamics, DynamicsGrid, DynamicsWorkspace, dynamics_step!, ocean_stress!, lsr_buffers
 
+include("device.jl")
 include("parameters.jl")
 include("exf_bulk.jl")
 include("thermodynamics.jl")

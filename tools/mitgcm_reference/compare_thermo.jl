@@ -4,7 +4,7 @@
 #
 #     julia tools/mitgcm_reference/compare_thermo.jl
 #
-# Login node, seconds, no packages. Needs output/mitgcm_reference/thermo_winter/ and thermo_summer/ from
+# Login node, seconds, the repo's environment (KernelAbstractions, Adapt). Needs output/mitgcm_reference/thermo_winter/ and thermo_summer/ from
 # run_reference.jl (built with tools/mitgcm_reference/code/ as of the LY04 + SHORTWAVE_HEATING change).
 #
 # WHAT IT DOES. For each case it reads the inputs MITgcm read, then steps the same 80 x 42 channel in Julia with
@@ -28,6 +28,9 @@
 
 const HERE = @__DIR__
 const REPO = normpath(joinpath(HERE, "..", ".."))
+# the module needs KernelAbstractions and Adapt from the repo's environment (stage 4c)
+import Pkg
+Base.active_project() == joinpath(REPO, "Project.toml") || Pkg.activate(REPO; io = devnull)
 include(joinpath(REPO, "src", "MITgcmSeaIce", "MITgcmSeaIce.jl"))
 using .MITgcmSeaIce
 include(joinpath(HERE, "mds.jl"))

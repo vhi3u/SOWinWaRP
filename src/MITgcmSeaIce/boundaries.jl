@@ -33,16 +33,21 @@
     OpenBoundaries(; west = nothing, east = nothing, south = nothing, north = nothing)
 
 Where the open boundaries are: the column (west, east) or row (south, north) of boundary cells, or `nothing` for a
-closed side. A straight side spans the whole domain, as MITgcm's OB_Iw/OB_Ie/OB_Js/OB_Jn do in a regional set-up.
+closed side (stored as 0, so the struct is plain bits and goes into GPU kernels). A straight side spans the whole
+domain, as MITgcm's OB_Iw/OB_Ie/OB_Js/OB_Jn do in a regional set-up.
 """
-Base.@kwdef struct OpenBoundaries
-    west::Union{Nothing, Int} = nothing
-    east::Union{Nothing, Int} = nothing
-    south::Union{Nothing, Int} = nothing
-    north::Union{Nothing, Int} = nothing
+struct OpenBoundaries
+    west::Int
+    east::Int
+    south::Int
+    north::Int
 end
 
-has_open_boundaries(ob::OpenBoundaries) = any(!isnothing, (ob.west, ob.east, ob.south, ob.north))
+OpenBoundaries(; west = nothing, east = nothing, south = nothing, north = nothing) =
+    OpenBoundaries(something(west, 0), something(east, 0), something(south, 0), something(north, 0))
+
+is_open_side(side::Int) = side != 0
+has_open_boundaries(ob::OpenBoundaries) = any(is_open_side, (ob.west, ob.east, ob.south, ob.north))
 
 """
     BoundaryIce(; west = nothing, east = nothing, south = nothing, north = nothing)
@@ -58,41 +63,69 @@ Base.@kwdef struct BoundaryIce{W, E, S, N}
     north::N = nothing
 end
 
+Adapt.adapt_structure(to, b::BoundaryIce) =
+    BoundaryIce(Adapt.adapt(to, b.west), Adapt.adapt(to, b.east), Adapt.adapt(to, b.south), Adapt.adapt(to, b.north))
+
 """
     interior_masks(maskC, maskW, maskS, ob::OpenBoundaries) -> (maskInC, maskInW, maskInS)
 
 obcs_init_fixed.F for straight open sides at `ob`: zero on and beyond the boundary cells, the normal face of each
-boundary kept in the interior.
+boundary kept in the interior. On the CPU (build the grid there, then `on_device`).
 """
 function interior_masks(maskC, maskW, maskS, ob::OpenBoundaries)
     Nx, Ny = size(maskC)
     inside = ones(eltype(maskC), Nx, Ny)
-    ob.west === nothing || (inside[1:ob.west, :] .= 0)
-    ob.east === nothing || (inside[ob.east:Nx, :] .= 0)
-    ob.south === nothing || (inside[:, 1:ob.south] .= 0)
-    ob.north === nothing || (inside[:, ob.north:Ny] .= 0)
+    is_open_side(ob.west) && (inside[1:ob.west, :] .= 0)
+    is_open_side(ob.east) && (inside[ob.east:Nx, :] .= 0)
+    is_open_side(ob.south) && (inside[:, 1:ob.south] .= 0)
+    is_open_side(ob.north) && (inside[:, ob.north:Ny] .= 0)
     # faces: interior where either neighbour is interior (the boundary's normal face stays in)
     maskInW = [maskW[i, j] * max(inside[mod1(i - 1, Nx), j], inside[i, j]) for i in 1:Nx, j in 1:Ny]
     maskInS = [maskS[i, j] * max(inside[i, mod1(j - 1, Ny)], inside[i, j]) for i in 1:Nx, j in 1:Ny]
     # then zero along and beyond each boundary (obcs_init_fixed.F, OB_ApplX/Y cells out, in the domain only)
     inrange(r, N) = filter(k -> 1 <= k <= N, r)
-    if ob.east !== nothing
+    if is_open_side(ob.east)
         maskInW[inrange(ob.east+1:ob.east+2, Nx), :] .= 0
         maskInS[inrange(ob.east:ob.east+2, Nx), :] .= 0
     end
-    if ob.west !== nothing
+    if is_open_side(ob.west)
         maskInW[inrange(ob.west-1:ob.west, Nx), :] .= 0
         maskInS[inrange(ob.west-2:ob.west, Nx), :] .= 0
     end
-    if ob.north !== nothing
+    if is_open_side(ob.north)
         maskInS[:, inrange(ob.north+1:ob.north+2, Ny)] .= 0
         maskInW[:, inrange(ob.north:ob.north+2, Ny)] .= 0
     end
-    if ob.south !== nothing
+    if is_open_side(ob.south)
         maskInS[:, inrange(ob.south-1:ob.south, Ny)] .= 0
         maskInW[:, inrange(ob.south-2:ob.south, Ny)] .= 0
     end
     return maskC .* inside, maskInW, maskInS
+end
+
+# one boundary line: dest[i, jdst] = vals[i] * mask[i, jmask] * fac along a row, or dest[idst, j] along a column
+@kernel function _set_row!(dest, vals, mask, jdst, jmask, fac)
+    i = @index(Global)
+    @inbounds dest[i, jdst] = vals[i] * mask[i, jmask] * fac
+end
+
+@kernel function _set_col!(dest, vals, mask, idst, imask, fac)
+    j = @index(Global)
+    @inbounds dest[idst, j] = vals[j] * mask[imask, j] * fac
+end
+
+@kernel function _set_ice_row!(HEFF, AREA, HSNOW, h, a, sn, jb)
+    i = @index(Global)
+    @inbounds begin
+        HEFF[i, jb] = h[i]; AREA[i, jb] = a[i]; HSNOW[i, jb] = sn[i]
+    end
+end
+
+@kernel function _set_ice_col!(HEFF, AREA, HSNOW, h, a, sn, ib)
+    j = @index(Global)
+    @inbounds begin
+        HEFF[ib, j] = h[j]; AREA[ib, j] = a[j]; HSNOW[ib, j] = sn[j]
+    end
 end
 
 """
@@ -100,56 +133,44 @@ end
 
 obcs_apply_uvice.F: the prescribed ice velocity on the open sides, along-boundary components first, then normal
 ones (`fac` is OBCS_uvApplyFac: the normal velocity is also put on the face beyond the boundary cell when >= 0).
-`g` is the AdvectionGrid (its `ob`, `maskW`, `maskS`).
+`g` is the AdvectionGrid (its `ob`, `maskW`, `maskS`). One kernel per side and component, in MITgcm's order, so a
+corner takes the later side's value. (A value times 1.0 is itself, so the unscaled writes carry `fac = 1`.)
 """
 function apply_boundary_velocity!(uIce, vIce, g, bice::BoundaryIce; fac = 1.0)
     ob = g.ob; mU = g.maskW; mV = g.maskS
     Nx, Ny = size(uIce)
+    one_ = one(eltype(uIce))
+    row!(A, vals, M, jd, jm, f) = launch!(_set_row!, A, (Nx,), A, vals, M, jd, jm, f)
+    col!(A, vals, M, id, im, f) = launch!(_set_col!, A, (Ny,), A, vals, M, id, im, f)
+    N = is_open_side(ob.north) && bice.north !== nothing
+    S = is_open_side(ob.south) && bice.south !== nothing
+    E = is_open_side(ob.east) && bice.east !== nothing
+    W = is_open_side(ob.west) && bice.west !== nothing
     # along each side
-    if ob.north !== nothing && bice.north !== nothing
-        jb = ob.north
-        for i in 1:Nx; uIce[i, jb] = bice.north.u[i] * mU[i, jb]; end
-    end
-    if ob.south !== nothing && bice.south !== nothing
-        jb = ob.south
-        for i in 1:Nx; uIce[i, jb] = bice.south.u[i] * mU[i, jb]; end
-    end
-    if ob.east !== nothing && bice.east !== nothing
-        ib = ob.east
-        for j in 1:Ny; vIce[ib, j] = bice.east.v[j] * mV[ib, j]; end
-    end
-    if ob.west !== nothing && bice.west !== nothing
-        ib = ob.west
-        for j in 1:Ny; vIce[ib, j] = bice.west.v[j] * mV[ib, j]; end
-    end
+    N && row!(uIce, bice.north.u, mU, ob.north, ob.north, one_)
+    S && row!(uIce, bice.south.u, mU, ob.south, ob.south, one_)
+    E && col!(vIce, bice.east.v, mV, ob.east, ob.east, one_)
+    W && col!(vIce, bice.west.v, mV, ob.west, ob.west, one_)
     # normal to each side
-    if ob.north !== nothing && bice.north !== nothing
+    if N
         jb = ob.north
-        for i in 1:Nx
-            vIce[i, jb] = bice.north.v[i] * mV[i, jb]
-            (fac >= 0 && jb + 1 <= Ny) && (vIce[i, jb+1] = bice.north.v[i] * mV[i, jb] * fac)
-        end
+        row!(vIce, bice.north.v, mV, jb, jb, one_)
+        (fac >= 0 && jb + 1 <= Ny) && row!(vIce, bice.north.v, mV, jb + 1, jb, fac)
     end
-    if ob.south !== nothing && bice.south !== nothing
+    if S
         jb = ob.south
-        for i in 1:Nx
-            jb + 1 <= Ny && (vIce[i, jb+1] = bice.south.v[i] * mV[i, jb+1])
-            (fac >= 0 && jb + 1 <= Ny) && (vIce[i, jb] = bice.south.v[i] * mV[i, jb+1] * fac)
-        end
+        jb + 1 <= Ny && row!(vIce, bice.south.v, mV, jb + 1, jb + 1, one_)
+        (fac >= 0 && jb + 1 <= Ny) && row!(vIce, bice.south.v, mV, jb, jb + 1, fac)
     end
-    if ob.east !== nothing && bice.east !== nothing
+    if E
         ib = ob.east
-        for j in 1:Ny
-            uIce[ib, j] = bice.east.u[j] * mU[ib, j]
-            (fac >= 0 && ib + 1 <= Nx) && (uIce[ib+1, j] = bice.east.u[j] * mU[ib, j] * fac)
-        end
+        col!(uIce, bice.east.u, mU, ib, ib, one_)
+        (fac >= 0 && ib + 1 <= Nx) && col!(uIce, bice.east.u, mU, ib + 1, ib, fac)
     end
-    if ob.west !== nothing && bice.west !== nothing
+    if W
         ib = ob.west
-        for j in 1:Ny
-            ib + 1 <= Nx && (uIce[ib+1, j] = bice.west.u[j] * mU[ib+1, j])
-            (fac >= 0 && ib + 1 <= Nx) && (uIce[ib, j] = bice.west.u[j] * mU[ib+1, j] * fac)
-        end
+        ib + 1 <= Nx && col!(uIce, bice.west.u, mU, ib + 1, ib + 1, one_)
+        (fac >= 0 && ib + 1 <= Nx) && col!(uIce, bice.west.u, mU, ib, ib + 1, fac)
     end
     return uIce, vIce
 end
@@ -163,10 +184,11 @@ takes the last side's value). Call it after the thermodynamics (or reg_ridge), a
 function apply_boundary_ice!(HEFF, AREA, HSNOW, g, bice::BoundaryIce)
     ob = g.ob
     Nx, Ny = size(HEFF)
-    put!(i, j, b, k) = (HEFF[i, j] = b.h[k]; AREA[i, j] = b.a[k]; HSNOW[i, j] = b.sn[k])
-    (ob.north === nothing || bice.north === nothing) || foreach(i -> put!(i, ob.north, bice.north, i), 1:Nx)
-    (ob.south === nothing || bice.south === nothing) || foreach(i -> put!(i, ob.south, bice.south, i), 1:Nx)
-    (ob.east === nothing || bice.east === nothing) || foreach(j -> put!(ob.east, j, bice.east, j), 1:Ny)
-    (ob.west === nothing || bice.west === nothing) || foreach(j -> put!(ob.west, j, bice.west, j), 1:Ny)
+    row!(b, jb) = launch!(_set_ice_row!, HEFF, (Nx,), HEFF, AREA, HSNOW, b.h, b.a, b.sn, jb)
+    col!(b, ib) = launch!(_set_ice_col!, HEFF, (Ny,), HEFF, AREA, HSNOW, b.h, b.a, b.sn, ib)
+    (is_open_side(ob.north) && bice.north !== nothing) && row!(bice.north, ob.north)
+    (is_open_side(ob.south) && bice.south !== nothing) && row!(bice.south, ob.south)
+    (is_open_side(ob.east) && bice.east !== nothing) && col!(bice.east, ob.east)
+    (is_open_side(ob.west) && bice.west !== nothing) && col!(bice.west, ob.west)
     return HEFF, AREA, HSNOW
 end

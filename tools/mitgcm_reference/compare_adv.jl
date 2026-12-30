@@ -4,7 +4,7 @@
 #
 #     julia tools/mitgcm_reference/compare_adv.jl
 #
-# Login node, seconds, no packages. Needs output/mitgcm_reference/adv/ from run_reference.jl.
+# Login node, seconds, the repo's environment (KernelAbstractions, Adapt). Needs output/mitgcm_reference/adv/ from run_reference.jl.
 #
 # WHAT IT DOES. Reads the inputs MITgcm read (bathymetry, initial ice, the fixed ice velocity uIceFile/vIceFile) and
 # steps the same 80 x 42 channel in Julia with MITgcm's order inside one step when thermodynamics and dynamics are
@@ -24,6 +24,9 @@
 
 const HERE = @__DIR__
 const REPO = normpath(joinpath(HERE, "..", ".."))
+# the module needs KernelAbstractions and Adapt from the repo's environment (stage 4c)
+import Pkg
+Base.active_project() == joinpath(REPO, "Project.toml") || Pkg.activate(REPO; io = devnull)
 include(joinpath(REPO, "src", "MITgcmSeaIce", "MITgcmSeaIce.jl"))
 using .MITgcmSeaIce
 include(joinpath(HERE, "mds.jl"))

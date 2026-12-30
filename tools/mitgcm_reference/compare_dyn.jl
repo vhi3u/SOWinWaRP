@@ -6,7 +6,7 @@
 #
 #     julia tools/mitgcm_reference/compare_dyn.jl
 #
-# Login node, a minute or two, no packages. Needs output/mitgcm_reference/dyn/ and full/ with the every-step ocn.*
+# Login node, a minute or two, the repo's environment (KernelAbstractions, Adapt). Needs output/mitgcm_reference/dyn/ and full/ with the every-step ocn.*
 # snapshots (run_reference.jl as of 2026-12-29, stage 3), and sph/ (2026-12-30).
 #
 # WHAT IT DOES. Reads the inputs MITgcm read and steps the same channel in Julia in seaice_model.F's order:
@@ -37,6 +37,9 @@
 
 const HERE = @__DIR__
 const REPO = normpath(joinpath(HERE, "..", ".."))
+# the module needs KernelAbstractions and Adapt from the repo's environment (stage 4c)
+import Pkg
+Base.active_project() == joinpath(REPO, "Project.toml") || Pkg.activate(REPO; io = devnull)
 include(joinpath(REPO, "src", "MITgcmSeaIce", "MITgcmSeaIce.jl"))
 using .MITgcmSeaIce
 include(joinpath(HERE, "mds.jl"))
@@ -154,6 +157,8 @@ function run_case(name)
     TICES = fill(ntuple(_ -> T_ICE0, N), size(AREA))
     uIce, vIce = zeros(size(AREA)), zeros(size(AREA))
     θ = copy(sst)
+    Qnet, Qsw, EmPmR, sflux = (zeros(size(AREA)) for _ in 1:4)
+    buf = lsr_buffers(g)
     ocean = findall(>(0), mask)
     nx = size(mask, 1)
 
@@ -174,7 +179,7 @@ function run_case(name)
     for n in 1:nsteps
         o = read_mds(dir, "ocn", n - 1)
         passes = dynamics_step!(uIce, vIce, w, HEFF, AREA, HSNOW, uw, vw, o["ETAN"], o["UVEL"], o["VVEL"], g, pd;
-                                boundary = bice)
+                                buf, boundary = bice)
         # the 4 solves against the log, on the steps MITgcm logged
         if logged(n) && k + 4 <= nref
             mine = ref_solves[k+1:k+4]
@@ -211,25 +216,13 @@ function run_case(name)
         end
         advect_ice!(HEFF, AREA, HSNOW, uIce, vIce, adv, DT)
         if thermo
-            θnew = copy(θ)
-            for I in ocean
-                i, j = Tuple(I)
-                ui = 0.5 * (uIce[i, j] + uIce[mod1(i + 1, nx), j])
-                vi = 0.5 * (vIce[i, j] + vIce[i, mod1(j + 1, size(mask, 2))])
-                ow = exf_open_water(θ[I], Ta[I], qa[I], uw[I], vw[I], sw[I], lw[I], exf)
-                atm = (Ta = Ta[I], qa = qa[I], u = uw[I], v = vw[I], swdown = sw[I], lwdown = lw[I], precip = pr[I],
-                       runoff = 0.0)
-                r = thermodynamic_step(HEFF[I], AREA[I], HSNOW[I], TICES[I], θ[I], S0, ui, vi, atm, ow, 1.0, p)
-                HEFF[I], AREA[I], HSNOW[I], TICES[I] = r.HEFF, r.AREA, r.HSNOW, r.TICES
-                θnew[I] = θ[I] + DT * (-r.Qnet / (RHO0 * CP * DZ) - (1 - r.AREA) * (θ[I] - sst[I]) / TAU_RELAX)
-            end
-            θ = θnew
+            # the sea-ice thermodynamics on every ocean cell (the module's kernel), then the toy ocean's top cell
+            ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, sflux, θ, S0, uIce, vIce,
+                                Ta, qa, uw, vw, sw, lw, pr, 0.0, mask, p, exf)
+            θ = ifelse.(mask .> 0, θ .+ DT .* ((.-Qnet) ./ (RHO0 * CP * DZ) .- (1 .- AREA) .* (θ .- sst) ./ TAU_RELAX), θ)
             bice === nothing || (apply_boundary_ice!(HEFF, AREA, HSNOW, adv, bice); apply_boundary_theta!(θ, θb, mask))
         else
-            for I in eachindex(HEFF)
-                r = reg_ridge(HEFF[I], AREA[I], HSNOW[I], TICES[I], p)
-                HEFF[I], AREA[I], HSNOW[I], TICES[I] = r.HEFF, r.AREA, r.HSNOW, r.TICES
-            end
+            ice_reg_ridge!(HEFF, AREA, HSNOW, TICES, p)
         end
         n % DIAG_EVERY == 0 || continue
         isfile(joinpath(dir, string("state.", lpad(n, 10, '0'), ".data"))) || continue
@@ -292,4 +285,5 @@ function run_case(name)
             nsolve_diff, verdict)
 end
 
-foreach(run_case, CASES)
+# compare_gpu.jl includes this file for its readers and grids, and sets COMPARE_DYN_LIBRARY so nothing runs
+@isdefined(COMPARE_DYN_LIBRARY) || foreach(run_case, CASES)

@@ -176,9 +176,13 @@ ocean) and `saltFlux` (g/m²/s, + into the ice, i.e. out of the ocean), plus MIT
     UG = sp² <= p.eps_sq ? p.eps : sqrt(sp²)
 
     # the 7 thickness categories (SEAICE_useMultDimSnow: snow spread the same way)
-    cats = ntuple(Val(N)) do IT
-        pFac = (2 * IT - 1) * recip_denominator
-        solve4temp(UG, heffActual * pFac, hsnowActual * pFac, TICES[IT], Ta, qa, swdown, lwdown, S, p)
+    # (the let: heffActual and hsnowActual are assigned on two branches above, and a closure capturing such a
+    # variable may box it, which a GPU kernel cannot compile)
+    cats = let heffActual = heffActual, hsnowActual = hsnowActual
+        ntuple(Val(N)) do IT
+            pFac = (2 * IT - 1) * recip_denominator
+            solve4temp(UG, heffActual * pFac, hsnowActual * pFac, TICES[IT], Ta, qa, swdown, lwdown, S, p)
+        end
     end
     TICES_new = ntuple(IT -> cats[IT].T, Val(N))
     a_Q_cover = zero(FT); a_QSW_cover = zero(FT); a_FW_sublim = zero(FT)
@@ -326,4 +330,65 @@ open-water fluxes in MITgcm's signs).
     return growth(r.HEFF, r.AREA, r.HSNOW, r.TICES, r.dH_neg, r.dS_neg, θ, S, ui, vi,
                   atm.Ta, atm.qa, atm.u, atm.v, atm.swdown, atm.lwdown, atm.precip,
                   ow.Qnet, ow.Qsw, ow.evap, atm.runoff, mask, p)
+end
+
+# ── whole fields (stage 4c): one kernel over the cells, on the arrays' device ─────────────────────────────────────
+# a field or a constant
+@inline _at(x::Number, i, j) = x
+@inline _at(x::AbstractArray, i, j) = @inbounds x[i, j]
+
+@kernel function _ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
+                                      Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf)
+    i, j = @index(Global, NTuple)
+    Nx, Ny = size(HEFF)
+    @inbounds if mask[i, j] > 0
+        ui = 0.5 * (uIce[i, j] + uIce[mod1(i + 1, Nx), j])
+        vi = 0.5 * (vIce[i, j] + vIce[i, mod1(j + 1, Ny)])
+        θij = θ[i, j]
+        Taij, qaij, uw, vw = _at(Ta, i, j), _at(qa, i, j), _at(uwind, i, j), _at(vwind, i, j)
+        sw, lw = _at(swdown, i, j), _at(lwdown, i, j)
+        ow = exf_open_water(θij, Taij, qaij, uw, vw, sw, lw, exf)
+        atm = (Ta = Taij, qa = qaij, u = uw, v = vw, swdown = sw, lwdown = lw, precip = _at(precip, i, j),
+               runoff = _at(runoff, i, j))
+        r = thermodynamic_step(HEFF[i, j], AREA[i, j], HSNOW[i, j], TICES[i, j], θij, _at(S, i, j), ui, vi, atm, ow,
+                               mask[i, j], p)
+        HEFF[i, j] = r.HEFF; AREA[i, j] = r.AREA; HSNOW[i, j] = r.HSNOW; TICES[i, j] = r.TICES
+        Qnet[i, j] = r.Qnet; Qsw[i, j] = r.Qsw; EmPmR[i, j] = r.EmPmR; saltFlux[i, j] = r.saltFlux
+    end
+end
+
+"""
+    ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
+                        Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf)
+
+`thermodynamic_step` on every ocean cell (`mask > 0`; land cells are left alone), with EXF's open-water fluxes
+from `θ` (`exf_open_water`, wind `uwind`, `vwind`), the ice velocity on the faces (`uIce`, `vIce`) averaged to the
+centre for the ice-ocean heat flux. Updates the ice in place and writes the fluxes into the ocean (`Qnet`, `Qsw`,
+`EmPmR`, `saltFlux`, MITgcm's signs). The forcing (`S`, `Ta`, ... `runoff`) may be fields or constants. `TICES`
+holds an NTuple of the category surface temperatures per cell.
+"""
+function ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
+                             Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p::SeaIceParameters,
+                             exf::ExfParameters)
+    launch!(_ice_thermodynamics!, HEFF, size(HEFF), HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S,
+            uIce, vIce, Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf)
+    return HEFF, AREA, HSNOW
+end
+
+@kernel function _ice_reg_ridge!(HEFF, AREA, HSNOW, TICES, p)
+    i, j = @index(Global, NTuple)
+    @inbounds begin
+        r = reg_ridge(HEFF[i, j], AREA[i, j], HSNOW[i, j], TICES[i, j], p)
+        HEFF[i, j] = r.HEFF; AREA[i, j] = r.AREA; HSNOW[i, j] = r.HSNOW; TICES[i, j] = r.TICES
+    end
+end
+
+"""
+    ice_reg_ridge!(HEFF, AREA, HSNOW, TICES, p)
+
+`reg_ridge` on every cell (the dynamics-only step: seaice_model.F's reg_ridge without growth).
+"""
+function ice_reg_ridge!(HEFF, AREA, HSNOW, TICES, p::SeaIceParameters)
+    launch!(_ice_reg_ridge!, HEFF, size(HEFF), HEFF, AREA, HSNOW, TICES, p)
+    return HEFF, AREA, HSNOW
 end
