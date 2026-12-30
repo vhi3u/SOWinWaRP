@@ -15,8 +15,9 @@
 #   4  NumericalEarth coupling and nesting (plan approved 2026-12-30):
 #      4a any orthogonal grid -- MITgcm's grid arrays and the spherical metric terms (AdvectionGrid(maskC, metrics),
 #         DynamicsGrid(adv, metrics, fCori; tanPhiAtU, tanPhiAtV)); checked on run_reference.jl's `sph` case.
-#      4b open boundaries (pkg/obcs's sea-ice treatment), 4c GPU kernels, 4d the NumericalEarth component, 4e a run.
-#         Not yet written.
+#      4b open boundaries (boundaries.jl): pkg/obcs's sea-ice treatment, prescribed ice on the boundary cells and
+#         prescribed ice velocity on the boundary faces (OpenBoundaries, BoundaryIce); checked on the `obc` case.
+#      4c GPU kernels, 4d the NumericalEarth component, 4e a run. Not yet written.
 #
 # No dependencies: the module is plain Julia, so the offline check runs on the login node in seconds.
 
@@ -24,12 +25,14 @@ module MITgcmSeaIce
 
 export SeaIceParameters, ExfParameters, i156_parameters, jerlov_swfrac
 export exf_open_water, solve4temp, reg_ridge, growth, thermodynamic_step
+export OpenBoundaries, BoundaryIce, has_open_boundaries, interior_masks, apply_boundary_velocity!, apply_boundary_ice!
 export AdvectionGrid, dst3_flux, ice_transports, advect!, advect_ice!
 export DynamicsParameters, i156_dynamics, DynamicsGrid, DynamicsWorkspace, dynamics_step!, ocean_stress!
 
 include("parameters.jl")
 include("exf_bulk.jl")
 include("thermodynamics.jl")
+include("boundaries.jl")
 include("advection.jl")
 include("dynamics.jl")
 

@@ -26,19 +26,27 @@
 # NumericalEarth's. The per-face flux function `dst3_flux` is grid-agnostic and GPU-ready.
 
 """
-    AdvectionGrid(maskC, dx, dy)
-    AdvectionGrid(maskC, metrics)
+    AdvectionGrid(maskC, dx, dy; ob = OpenBoundaries())
+    AdvectionGrid(maskC, metrics; ob = OpenBoundaries())
 
 A doubly periodic C grid for the sea-ice advection. `maskC` is HEFFM (1 ocean / 0 land, size Nx × Ny);
 `maskW[i,j]` (SIMaskU) is 1 where cells (i-1,j) and (i,j) are both wet, `maskS[i,j]` (SIMaskV) where (i,j-1) and
 (i,j) are; face (i,j) is the west/south face of cell (i,j), as in MITgcm. With numbers `dx`, `dy` (m) the grid is
 uniform Cartesian; otherwise `metrics` holds MITgcm's arrays by name, each Nx × Ny: `dxC`, `dyC` (between
 centres, on the west/south faces), `dxG`, `dyG` (the south/west cell edges) and `rA` (cell area).
+`ob` places the open boundaries (boundaries.jl): the interior masks maskInC, maskInW, maskInS follow from it, and
+the DST3 face masks are SIMaskU*maskInW, SIMaskV*maskInS (seaice_advection.F with ALLOW_OBCS).
 """
 struct AdvectionGrid{M}
     maskC::M
     maskW::M
     maskS::M
+    maskInC::M
+    maskInW::M
+    maskInS::M
+    maskLocW::M
+    maskLocS::M
+    ob::OpenBoundaries
     dxG::M
     dyG::M
     recip_dxC::M
@@ -56,16 +64,22 @@ end
 # MITgcm's recip_* arrays: 1/x where x is not zero (ini_masks_etc.F)
 recip(A) = map(x -> iszero(x) ? zero(x) : 1 / x, A)
 
-function AdvectionGrid(maskC::AbstractMatrix{FT}, metrics::NamedTuple) where FT
+function AdvectionGrid(maskC::AbstractMatrix{FT}, dxG, dyG, recip_dxC, recip_dyC, recip_rA,
+                       ob::OpenBoundaries) where FT
     maskW, maskS = face_masks(maskC)
-    m = map(A -> FT.(A), metrics)
-    return AdvectionGrid(maskC, maskW, maskS, m.dxG, m.dyG, recip(m.dxC), recip(m.dyC), recip(m.rA))
+    maskInC, maskInW, maskInS = interior_masks(maskC, maskW, maskS, ob)
+    return AdvectionGrid(maskC, maskW, maskS, maskInC, maskInW, maskInS, maskW .* maskInW, maskS .* maskInS, ob,
+                         dxG, dyG, recip_dxC, recip_dyC, recip_rA)
 end
 
-function AdvectionGrid(maskC::AbstractMatrix{FT}, dx::Real, dy::Real) where FT
-    maskW, maskS = face_masks(maskC)
+function AdvectionGrid(maskC::AbstractMatrix{FT}, metrics::NamedTuple; ob = OpenBoundaries()) where FT
+    m = map(A -> FT.(A), metrics)
+    return AdvectionGrid(maskC, m.dxG, m.dyG, recip(m.dxC), recip(m.dyC), recip(m.rA), ob)
+end
+
+function AdvectionGrid(maskC::AbstractMatrix{FT}, dx::Real, dy::Real; ob = OpenBoundaries()) where FT
     c(x) = fill(FT(x), size(maskC))
-    return AdvectionGrid(maskC, maskW, maskS, c(dx), c(dy), c(1 / FT(dx)), c(1 / FT(dy)), c(1 / (FT(dx) * FT(dy))))
+    return AdvectionGrid(maskC, c(dx), c(dy), c(1 / FT(dx)), c(1 / FT(dy)), c(1 / (FT(dx) * FT(dy))), ob)
 end
 
 """
@@ -109,19 +123,19 @@ function advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (simila
     @inbounds for j in 1:Ny, i in 1:Nx
         im1, im2, ip1 = mod1(i - 1, Nx), mod1(i - 2, Nx), mod1(i + 1, Nx)
         af[i, j] = dst3_flux(uTrans[i, j], u[i, j], dt, g.recip_dxC[i, j], fld[im2, j], fld[im1, j], fld[i, j],
-                             fld[ip1, j], g.maskW[im1, j], g.maskW[i, j], g.maskW[ip1, j])
+                             fld[ip1, j], g.maskLocW[im1, j], g.maskLocW[i, j], g.maskLocW[ip1, j])
     end
     @inbounds for j in 1:Ny, i in 1:Nx
-        T1[i, j] = fld[i, j] - dt * g.maskC[i, j] * g.recip_rA[i, j] * (af[mod1(i + 1, Nx), j] - af[i, j])
+        T1[i, j] = fld[i, j] - dt * g.maskInC[i, j] * g.recip_rA[i, j] * (af[mod1(i + 1, Nx), j] - af[i, j])
     end
     # Y pass: the flux through every south face, from the X-updated field
     @inbounds for j in 1:Ny, i in 1:Nx
         jm1, jm2, jp1 = mod1(j - 1, Ny), mod1(j - 2, Ny), mod1(j + 1, Ny)
         af[i, j] = dst3_flux(vTrans[i, j], v[i, j], dt, g.recip_dyC[i, j], T1[i, jm2], T1[i, jm1], T1[i, j],
-                             T1[i, jp1], g.maskS[i, jm1], g.maskS[i, j], g.maskS[i, jp1])
+                             T1[i, jp1], g.maskLocS[i, jm1], g.maskLocS[i, j], g.maskLocS[i, jp1])
     end
     @inbounds for j in 1:Ny, i in 1:Nx
-        T2[i, j] = T1[i, j] - dt * g.maskC[i, j] * g.recip_rA[i, j] * (af[i, mod1(j + 1, Ny)] - af[i, j])
+        T2[i, j] = T1[i, j] - dt * g.maskInC[i, j] * g.recip_rA[i, j] * (af[i, mod1(j + 1, Ny)] - af[i, j])
     end
     # seaice_advdiff.F: gFld = (localTij - iceFld)/dt, then fld = HEFFM * (fld + dt * gFld)
     @inbounds for j in 1:Ny, i in 1:Nx

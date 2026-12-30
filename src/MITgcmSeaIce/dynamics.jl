@@ -210,8 +210,8 @@ function strain_rates!(e11, e22, e12, u, v, g::DynamicsGrid)
         uave = 0.5 * (u[i, j] + u[ip, j])
         dvdy = g.recip_dyF[i, j] * (v[i, jp] - v[i, j])
         vave = 0.5 * (v[i, j] + v[i, jp])
-        e11[i, j] = dudx + vave * g.k2AtC[i, j]
-        e22[i, j] = dvdy + uave * g.k1AtC[i, j]
+        e11[i, j] = (dudx + vave * g.k2AtC[i, j]) * g.adv.maskInC[i, j]      # OBCS: no gradient beyond the boundary
+        e22[i, j] = (dvdy + uave * g.k1AtC[i, j]) * g.adv.maskInC[i, j]
         dudy = (u[i, j] - u[i, jm]) * g.recip_dyU[i, j]
         uaveZ = 0.5 * (u[i, j] + u[i, jm])
         dvdx = (v[i, j] - v[im, j]) * g.recip_dxV[i, j]
@@ -280,8 +280,8 @@ function ocean_drag!(DWATN, u, v, uVel, vVel, g::DynamicsGrid, p::DynamicsParame
     dragCoeff = p.water_drag * p.ρ₀
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jp = wrap(i + 1, Nx), wrap(j + 1, Ny)
-        tempVar = 0.25 * (((u[i, j] - uVel[i, j]) * a.maskW[i, j] + (u[ip, j] - uVel[ip, j]) * a.maskW[ip, j])^2 +
-                          ((v[i, j] - vVel[i, j]) * a.maskS[i, j] + (v[i, jp] - vVel[i, jp]) * a.maskS[i, jp])^2)
+        tempVar = 0.25 * (((u[i, j] - uVel[i, j]) * a.maskInW[i, j] + (u[ip, j] - uVel[ip, j]) * a.maskInW[ip, j])^2 +
+                          ((v[i, j] - vVel[i, j]) * a.maskInS[i, j] + (v[i, jp] - vVel[i, jp]) * a.maskInS[i, jp])^2)
         c = p.dWatMin
         dragCoeff * dragCoeff * tempVar > tempMin && (c = dragCoeff * sqrt(tempVar))
         DWATN[i, j] = c * a.maskC[i, j]
@@ -290,7 +290,7 @@ function ocean_drag!(DWATN, u, v, uVel, vVel, g::DynamicsGrid, p::DynamicsParame
 end
 
 # seaice_lsr.F: the forcing (fxTmp + ocean drag, Coriolis), then SEAICE_LSR_RHSU/V and SEAICE_LSR_CALC_COEFFS
-function lsr_system!(w::DynamicsWorkspace, uVel, vVel, g::DynamicsGrid, p::DynamicsParameters)
+function lsr_system!(w::DynamicsWorkspace, uIce, vIce, uVel, vVel, g::DynamicsGrid, p::DynamicsParameters)
     a = g.adv; M = a.maskC; mU = a.maskW; mV = a.maskS
     Nx, Ny = size(M)
     deg2rad = 2 * π / 360
@@ -400,6 +400,21 @@ function lsr_system!(w::DynamicsWorkspace, uVel, vVel, g::DynamicsGrid, p::Dynam
         BV = BV * rAs + mv * (bdf * w.massV[i, j] + 0.5 * (w.DWATN[i, j] * COSWAT + w.DWATN[i, jm] * COSWAT) * w.areaS[i, j])
         BV == 0 && (BV = 1.0)
         w.AV[i, j] = AV; w.BV[i, j] = BV; w.CV[i, j] = CV; w.vRt1[i, j] = q1 * rAs; w.vRt2[i, j] = q2 * rAs
+    end
+    # OBCS (seaice_lsr.F): a face with a non-interior neighbour is a fixed row, its value the boundary's
+    if has_open_boundaries(a.ob)
+        mIn = a.maskInC
+        @inbounds for j in 1:Ny, i in 1:Nx
+            im, jm = wrap(i - 1, Nx), wrap(j - 1, Ny)
+            if mIn[i, j] * mIn[im, j] == 0
+                w.AU[i, j] = 0.0; w.BU[i, j] = 1.0; w.CU[i, j] = 0.0; w.uRt1[i, j] = 0.0; w.uRt2[i, j] = 0.0
+                w.rhsU[i, j] = uIce[i, j]
+            end
+            if mIn[i, j] * mIn[i, jm] == 0
+                w.AV[i, j] = 0.0; w.BV[i, j] = 1.0; w.CV[i, j] = 0.0; w.vRt1[i, j] = 0.0; w.vRt2[i, j] = 0.0
+                w.rhsV[i, j] = vIce[i, j]
+            end
+        end
     end
     return w
 end
@@ -515,7 +530,7 @@ line numbers: `(iters_u, dU, iters_v, dV)` (SEAICE_LSR's ICOUNT1, S1, ICOUNT2, S
 ±p.clip at the end; the last pass's viscosities, pressure and drag stay in `w`.
 """
 function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwind, vwind, etaN, uVel, vVel,
-                        g::DynamicsGrid, p::DynamicsParameters; buf = lsr_buffers(g))
+                        g::DynamicsGrid, p::DynamicsParameters; buf = lsr_buffers(g), boundary = nothing)
     a = g.adv; M = a.maskC; mU = a.maskW; mV = a.maskS
     Nx, Ny = size(M)
     # forcing: air stress, ice mass, tilt (seaice_dynsolver.F)
@@ -537,6 +552,8 @@ function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwi
         w.fy0[i, j] = fy - w.massV[i, j] * a.recip_dyC[i, j] * (w.phi[i, j] - w.phi[i, jm])
     end
     ice_strength!(w.press0, w.zMax, HEFF, AREA, g, p)
+    # OBCS_APPLY_UVICE (seaice_dynsolver.F: after the forcing, before the solver)
+    boundary === nothing || apply_boundary_velocity!(uIce, vIce, a, boundary)
 
     # SEAICE_LSR
     recip_deltaT = 1.0 / p.Δt
@@ -567,7 +584,7 @@ function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwi
         strain_rates!(w.e11, w.e22, w.e12, w.uC, w.vC, g)
         viscosities!(w, g, p)
         ocean_drag!(w.DWATN, w.uC, w.vC, uVel, vVel, g, p)
-        lsr_system!(w, uVel, vVel, g, p)
+        lsr_system!(w, uIce, vIce, uVel, vVel, g, p)
 
         doU = doV = true
         ICOUNT1 = ICOUNT2 = p.linear_iters

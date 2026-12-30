@@ -1,7 +1,8 @@
 # ==============================================================================================================
 # compare_dyn.jl -- the MITgcm sea-ice port's dynamics (src/MITgcmSeaIce/dynamics.jl) against MITgcm checkpoint68u
 # itself, on run_reference.jl's `dyn` (dynamics only) and `full` (dynamics and thermodynamics) cases (stage 3), and
-# `sph` (`full` on a spherical polar grid, stage 4a).
+# `sph` (`full` on a spherical polar grid, stage 4a) and `obc` (`sph` with open boundaries west, east and north,
+# stage 4b).
 #
 #     julia tools/mitgcm_reference/compare_dyn.jl
 #
@@ -14,7 +15,10 @@
 #   -> advect_ice! -> reg_ridge (dyn) or reg_ridge + growth and the ocean top cell (full, as compare_thermo.jl)
 # On `sph` the port takes MITgcm's own grid arrays from the run folder (DXC.data, RAZ.data, ...: WRITE_GRID),
 # f = 2 Omega sin(YC) (rotationPeriod 86164 s) and the metric terms from tan(latitude) / rSphere (6370 km), the
-# latitudes rebuilt from YG as ini_spherical_polar_grid.F does.
+# latitudes rebuilt from YG as ini_spherical_polar_grid.F does. On `obc` the port also takes the open boundaries
+# (OpenBoundaries: west column 1, east column 80, north row 42) and the boundary values MITgcm read (the OB*.bin
+# files): the boundary ice velocity before each solve, the boundary ice after the thermodynamics, and the boundary
+# THETA (OB*t.bin) after the ocean update, as pkg/obcs does.
 # and compares, every 6 hours over ocean cells, the snapshots SIuice SIvice SIheff SIarea SIhsnow (+ THETA, SItices
 # in full) after step n with snapshot n, and SIpress SIzeta SIeta SIdelta from step n + 1 with snapshot n (see
 # run_reference.jl, SNAPSHOT TIMING); and the LSR solves themselves -- iteration count and last change of each of
@@ -28,7 +32,7 @@
 # earlier or later somewhere, or round-off grew); FAIL otherwise. On anything but PASS it prints the 5 x 5 cells
 # around the first output's worst point.
 #
-# ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full,sph)
+# ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full,sph,obc)
 # ==============================================================================================================
 
 const HERE = @__DIR__
@@ -40,13 +44,32 @@ include(joinpath(HERE, "mds.jl"))
 using Printf
 
 const OUT = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
-const CASES = filter(in(("dyn", "full", "sph")), String.(split(get(ENV, "CASES", "dyn,full,sph"), ",")))
+const CASES = filter(in(("dyn", "full", "sph", "obc")), String.(split(get(ENV, "CASES", "dyn,full,sph,obc"), ",")))
 
 # the reference set-up (run_reference.jl and offline_exf_seaice's SIZE.h): these must match it
 const DT, DZ, RHO0, RHO_FRESH, CP, S0 = 1200.0, 10.0, 1035.0, 1000.0, 3994.0, 34.0
 const DX = DY = 5.0e3
 const F0 = -1.3e-4
 const ROTATION_PERIOD, R_SPHERE = 86164.0, 6370.0e3          # the sph case (run_reference.jl, MITgcm defaults)
+const OBC = OpenBoundaries(west = 1, east = REF_NX, north = REF_NY)  # the obc case (run_reference.jl OBC_SIDES)
+
+"""The obc case's boundary values as MITgcm read them: BoundaryIce, and the boundary THETA per side."""
+function read_boundaries(dir)
+    line(n, len) = (raw = Vector{Float64}(undef, len); read!(joinpath(dir, n), raw); ntoh.(raw))
+    side(S, len) = (h = line("OB$(S)h.bin", len), a = line("OB$(S)a.bin", len), sn = line("OB$(S)sn.bin", len),
+                    u = line("OB$(S)uice.bin", len), v = line("OB$(S)vice.bin", len))
+    bice = BoundaryIce(west = side("W", REF_NY), east = side("E", REF_NY), north = side("N", REF_NX))
+    θb = (west = line("OBWt.bin", REF_NY), east = line("OBEt.bin", REF_NY), north = line("OBNt.bin", REF_NX))
+    return bice, θb
+end
+
+# obcs_apply_ts.F on the top level, in its order (north, south, east, west), wet cells only
+function apply_boundary_theta!(θ, θb, mask)
+    for i in axes(θ, 1); mask[i, OBC.north] > 0 && (θ[i, OBC.north] = θb.north[i]); end
+    for j in axes(θ, 2); mask[OBC.east, j] > 0 && (θ[OBC.east, j] = θb.east[j]); end
+    for j in axes(θ, 2); mask[OBC.west, j] > 0 && (θ[OBC.west, j] = θb.west[j]); end
+    return θ
+end
 const TILE, HALO = (40, 21), (1, 1)
 const TAU_RELAX = 2592000.0
 const T_ICE0 = 273.0
@@ -82,12 +105,13 @@ end
 
 # the case's grid: the Cartesian f-plane, or (sph) MITgcm's own spherical polar arrays from the run folder
 function case_grids(dir, name, mask)
-    if name != "sph"
+    if !(name in ("sph", "obc"))
         adv = AdvectionGrid(mask, DX, DY)
         return adv, DynamicsGrid(adv, F0; tile = TILE, halo = HALO)
     end
     G(n) = read_grid(dir, n)
-    adv = AdvectionGrid(mask, (dxC = G("DXC"), dyC = G("DYC"), dxG = G("DXG"), dyG = G("DYG"), rA = G("RAC")))
+    adv = AdvectionGrid(mask, (dxC = G("DXC"), dyC = G("DYC"), dxG = G("DXG"), dyG = G("DYG"), rA = G("RAC"));
+                        ob = name == "obc" ? OBC : OpenBoundaries())
     deg2rad = 2 * π / 360
     omega = 2 * π / ROTATION_PERIOD
     YC, YG = G("YC"), G("YG")
@@ -110,7 +134,8 @@ function run_case(name)
     isdir(dir) || return println("\n$name: no $dir (run run_reference.jl first)")
     isempty(mds_iterations(dir, "ocn")) && return println("\n$name: no ocn.* snapshots (rerun run_reference.jl)")
     nsteps = round(Int, namelist_value(joinpath(dir, "data"), "nTimeSteps"))
-    thermo = name in ("full", "sph")
+    thermo = name in ("full", "sph", "obc")
+    bice, θb = name == "obc" ? read_boundaries(dir) : (nothing, nothing)
     println("\n══ $name: $nsteps steps of $(DT) s, LSR tiles $(TILE) halo $(HALO)$(thermo ? ", with thermodynamics" : "") ══")
 
     p = i156_parameters(; Δt = DT, Δz_surface = DZ, ρ₀ = RHO0, ρ_fresh = RHO_FRESH, c_ocean = CP)
@@ -148,7 +173,8 @@ function run_case(name)
     first_out = nothing; dyn_first = nothing
     for n in 1:nsteps
         o = read_mds(dir, "ocn", n - 1)
-        passes = dynamics_step!(uIce, vIce, w, HEFF, AREA, HSNOW, uw, vw, o["ETAN"], o["UVEL"], o["VVEL"], g, pd)
+        passes = dynamics_step!(uIce, vIce, w, HEFF, AREA, HSNOW, uw, vw, o["ETAN"], o["UVEL"], o["VVEL"], g, pd;
+                                boundary = bice)
         # the 4 solves against the log, on the steps MITgcm logged
         if logged(n) && k + 4 <= nref
             mine = ref_solves[k+1:k+4]
@@ -198,6 +224,7 @@ function run_case(name)
                 θnew[I] = θ[I] + DT * (-r.Qnet / (RHO0 * CP * DZ) - (1 - r.AREA) * (θ[I] - sst[I]) / TAU_RELAX)
             end
             θ = θnew
+            bice === nothing || (apply_boundary_ice!(HEFF, AREA, HSNOW, adv, bice); apply_boundary_theta!(θ, θb, mask))
         else
             for I in eachindex(HEFF)
                 r = reg_ridge(HEFF[I], AREA[I], HSNOW[I], TICES[I], p)

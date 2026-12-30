@@ -1,6 +1,6 @@
 # ==============================================================================================================
 # run_reference.jl -- MITgcm checkpoint68u's sea ice, built as B-SOSE built it and run with i156's data.seaice,
-# on six small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
+# on seven small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
 # against, field by field.
 #
 #     julia tools/mitgcm_reference/run_reference.jl      # then inspect.jl and compare_thermo/_adv/_dyn.jl
@@ -67,6 +67,15 @@
 #                  cases they are all one number and the metric terms are zero. The cells are 0.5° (17-19 km)
 #                  rather than B-SOSE's 1/6° so the metric terms are 3x larger than B-SOSE's. MITgcm writes its
 #                  grid arrays (DXC.data, RAZ.data, ...) into the run folder; compare_dyn.jl reads them.
+#   obc            `sph` with OPEN BOUNDARIES on the west (i = 1), east (i = 80) and north (j = 42) sides, the south
+#                  a wall, as our nest has them (added 2026-12-30, stage 4b). Built separately (build_obcs/: pkg/obcs
+#                  added, code_obcs/OBCS_OPTIONS.h = checkpoint68u's own minus Orlanski and the barotropic balance,
+#                  which B-SOSE's file also leaves out; B-SOSE's sea-ice OBCS options: no ice sponge, no
+#                  OBCS_UVICE_OLD, no smoothing). Constant boundary ice read through EXF (period 0): ice coming in
+#                  from the west (0.9 cover, 0.4-0.8 m, u 0.04-0.12 m/s) and the north (0.4-0.8 cover, 0.4 m, v
+#                  -0.08 m/s) and leaving through the east (u 0.10 m/s), varying along each side; boundary THETA
+#                  -1.80 °C, SALT 34. B-SOSE never ran this (its only open side is the north at ~30°S, without
+#                  ice files): it is how a regional MITgcm nested in B-SOSE treats ice at its sides.
 # OUTPUT per case (MDS .data/.meta, every 6 hours; MITgcm's own names):
 #   state.*        snapshots: SIarea SIheff SIhsnow SIuice SIvice SItices THETA SIpress
 #   fluxes.*       6-hour means: oceQnet oceQsw oceFWflx oceSflux oceTAUX oceTAUY SIatmQnt SIatmFW SIqnet SIempmr SIsnPrcp
@@ -88,7 +97,7 @@
 # ENV
 #     MITGCM_DIR   MITgcm checkout to use or create (default ~/MITgcm_c68u, cloned at tag checkpoint68u)
 #     OUT          (default output/mitgcm_reference)
-#     CASES        comma-separated subset (default all six)
+#     CASES        comma-separated subset (default all seven)
 # ==============================================================================================================
 
 const HERE   = @__DIR__
@@ -96,7 +105,7 @@ const REPO   = normpath(joinpath(HERE, "..", ".."))
 const ROOT   = expanduser(get(ENV, "MITGCM_DIR", "~/MITgcm_c68u"))
 const OUT    = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
 const TAG    = "checkpoint68u"
-const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph"]
+const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph", "obc"]
 const CASES  = haskey(ENV, "CASES") ? String.(split(ENV["CASES"], ",")) : ALL_CASES
 all(in(ALL_CASES), CASES) || error("CASES must be among $(join(ALL_CASES, ", "))")
 
@@ -148,11 +157,11 @@ function compiler_env()
 end
 
 # ── 2. build ───────────────────────────────────────────────────────────────────────────────────────────────────
-function build(env)
-    bdir = mkpath(joinpath(OUT, "build"))
+function build(env; name = "build", extra = String[])
+    bdir = mkpath(joinpath(OUT, name))
     exe = joinpath(bdir, "mitgcmuv")
-    code_dir = joinpath(HERE, "code")
-    newest = maximum(mtime(joinpath(code_dir, f)) for f in readdir(code_dir))
+    code_dirs = vcat(extra, [joinpath(HERE, "code")])
+    newest = maximum(mtime(joinpath(d, f)) for d in code_dirs for f in readdir(d))
     if isfile(exe) && mtime(exe) > newest
         @info "built already: $exe"
         return exe
@@ -161,7 +170,7 @@ function build(env)
     for f in readdir(bdir)                                     # genmake2 must start from a clean folder
         f == "build.log" || rm(joinpath(bdir, f); recursive = true, force = true)
     end
-    mods = join([joinpath(HERE, "code"), joinpath(ROOT, "verification", "offline_exf_seaice", "code")], " ")
+    mods = join(vcat(code_dirs, [joinpath(ROOT, "verification", "offline_exf_seaice", "code")]), " ")   # first wins
     optfile = joinpath(ROOT, "tools", "build_options", "linux_amd64_gfortran")
     logf = joinpath(bdir, "build.log")
     @info "building in $bdir (log: $logf)"
@@ -210,6 +219,47 @@ function eddy(x, y)
 end
 ice_u() = field((i, j) -> DRIFT.u + eddy(xc[i] - 0.5, yc[j])[1])
 ice_v() = field((i, j) -> DRIFT.v + eddy(xc[i], yc[j] - 0.5)[2])
+
+# the obc case's boundary values, along each open side (west/east: j = 1..NY; north: i = 1..NX), zero on land
+const OBC_SIDES = (west = 1, east = NX, north = NY)
+function obc_values(depth)
+    wetW, wetE, wetN = depth[1, :] .< 0, depth[NX, :] .< 0, depth[:, NY] .< 0
+    jj, ii = collect(1:NY), collect(1:NX)
+    aW = 0.9 .* wetW
+    aE = 0.85 .* wetE
+    aN = (0.6 .+ 0.2 .* sin.(2π .* ii ./ NX)) .* wetN
+    return (west = (h = aW .* (0.6 .+ 0.2 .* sin.(2π .* jj ./ NY)), a = aW, sn = 0.06 .* aW,
+                    u = (0.08 .+ 0.04 .* cos.(2π .* jj ./ NY)) .* wetW, v = -0.03 .* wetW),
+            east = (h = 0.5 .* aE, a = aE, sn = 0.05 .* aE, u = 0.10 .* wetE,
+                    v = (-0.02 .+ 0.02 .* sin.(2π .* jj ./ NY)) .* wetE),
+            north = (h = 0.4 .* aN, a = aN, sn = 0.04 .* aN, u = 0.06 .* wetN, v = -0.08 .* wetN))
+end
+const OBC_THETA, OBC_SALT = -1.80, S_REF
+
+function write_line(dir, name, v)
+    open(io -> foreach(x -> write(io, hton(Float64(x))), v), joinpath(dir, name), "w")
+    return name
+end
+
+# data.obcs and its files (OB<side><field>File, read by EXF once: obcs*period = 0)
+function obcs_nml(dir, depth)
+    V = obc_values(depth)
+    io = IOBuffer()
+    println(io, " &OBCS_PARM01")
+    println(io, " OB_Iwest = $(NY)*$(OBC_SIDES.west),\n OB_Ieast = $(NY)*$(OBC_SIDES.east),\n OB_Jnorth = $(NX)*$(OBC_SIDES.north),")
+    println(io, " useOBCSprescribe = .TRUE.,")
+    for (side, S, n) in ((:west, "W", NY), (:east, "E", NY), (:north, "N", NX))
+        b = V[side]
+        for (fld, key) in (("h", :h), ("a", :a), ("sn", :sn), ("uice", :u), ("vice", :v))
+            f = write_line(dir, "OB$(S)$(fld).bin", b[key])
+            println(io, " OB$(S)$(fld)File = '$f',")
+        end
+        println(io, " OB$(S)tFile = '$(write_line(dir, "OB$(S)t.bin", fill(OBC_THETA, n)))',")
+        println(io, " OB$(S)sFile = '$(write_line(dir, "OB$(S)s.bin", fill(OBC_SALT, n)))',")
+    end
+    println(io, " &")
+    return String(take!(io))
+end
 
 function write_inputs(dir, season, depth; drift = false)
     F = FORCING[season]
@@ -386,20 +436,22 @@ function diagnostics_nml(dynamics)
     return String(take!(io))
 end
 
-const PKG_NML    = " &PACKAGES\n useEXF = .TRUE.,\n useSEAICE = .TRUE.,\n useDiagnostics = .TRUE.,\n &\n"
+pkg_nml(obcs) = " &PACKAGES\n useEXF = .TRUE.,\n useSEAICE = .TRUE.,\n useDiagnostics = .TRUE.,\n" *
+                (obcs ? " useOBCS = .TRUE.,\n" : "") * " &\n"
 const EEDATA_NML = " &EEPARMS\n nTx = 1,\n nTy = 1,\n &\n"
 
 const CASE_SPEC = Dict(
-    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian),
-    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian),
-    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false, grid = :cartesian),
-    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :cartesian),
-    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true,  grid = :cartesian),
-    "sph"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical),
+    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian, obcs = false),
+    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian, obcs = false),
+    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false, grid = :cartesian, obcs = false),
+    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :cartesian, obcs = false),
+    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true,  grid = :cartesian, obcs = false),
+    "sph"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical, obcs = false),
+    "obc"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical, obcs = true),
 )
 
 # ── 5. run ─────────────────────────────────────────────────────────────────────────────────────────────────────
-function run_case(name, exe, env)
+function run_case(name, exes, env)
     c = CASE_SPEC[name]
     dir = joinpath(OUT, name)
     isdir(dir) && rm(dir; recursive = true)
@@ -410,7 +462,9 @@ function run_case(name, exe, env)
     write(joinpath(dir, "data.exf"), exf_nml(inp))
     write(joinpath(dir, "data.seaice"), seaice_nml(inp; c.thermo, c.dynamics))
     write(joinpath(dir, "data.diagnostics"), diagnostics_nml(c.dynamics))
-    write(joinpath(dir, "data.pkg"), PKG_NML)
+    write(joinpath(dir, "data.pkg"), pkg_nml(c.obcs))
+    c.obcs && write(joinpath(dir, "data.obcs"), obcs_nml(dir, c.coast ? triangle_depth() : flat_depth()))
+    exe = c.obcs ? exes.obcs : exes.plain
     write(joinpath(dir, "eedata"), EEDATA_NML)
     @info "$name: $(c.days) days, $nsteps steps"
     t = @elapsed ok = success(pipeline(setenv(Cmd(`$exe`; dir), env);
@@ -423,8 +477,9 @@ end
 
 checkout()
 env = compiler_env()
-exe = build(env)
-foreach(c -> run_case(c, exe, env), CASES)
+exes = (plain = build(env),
+        obcs = any(c -> CASE_SPEC[c].obcs, CASES) ? build(env; name = "build_obcs", extra = [joinpath(HERE, "code_obcs")]) : "")
+foreach(c -> run_case(c, exes, env), CASES)
 @info "reference cases done: $(join(CASES, ", ")) in $OUT"
 
 # what the cases did (inspect.jl), then the port against them (compare_thermo.jl: thermodynamics; compare_adv.jl:
