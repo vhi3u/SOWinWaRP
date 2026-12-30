@@ -3,7 +3,7 @@
 # on four small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
 # against, field by field.
 #
-#     julia tools/mitgcm_reference/run_reference.jl
+#     julia tools/mitgcm_reference/run_reference.jl      # then runs inspect.jl and compare_thermo.jl
 #
 # Login node: the build is a few minutes of gfortran, and each case is 80 x 42 cells and 1 level and runs in seconds
 # to a minute. No GPU, no Slurm job, no account. Run it again and it rebuilds only what is missing; delete
@@ -19,13 +19,20 @@
 #                       +-0.40 m/s. It also shows the 2022 file is not exactly i156's. Otherwise it keeps LSR with
 #                       SEAICE_ZETA_SMOOTHREG and SEAICE_ALLOW_FREEDRIFT, and leaves out EVP, JFNK, Krylov, LSR
 #                       zebra/flex and grounding (SEAICE_ALLOW_BOTTOMDRAG).
+#   EXF_OPTIONS.h       checkpoint68u's own with ALLOW_BULK_LARGEYEAGER04 defined, as B-SOSE's FWD_BGC file does:
+#                       the open-water fluxes the ice sees are Large & Yeager's. B-SOSE also defines
+#                       ALLOW_ZENITHANGLE and USE_EXF_INTERPOLATION; the channel has no latitude, no calendar and no
+#                       grid to interpolate from, so they stay off.
+#   CPP_OPTIONS.h       checkpoint68u's own with SHORTWAVE_HEATING defined, as B-SOSE's: the open-water growth then
+#                       leaves out the shortwave that passes the top ocean cell (SEAICE_SWFrac).
 #   DIAGNOSTICS_SIZE.h  room for 60 fields instead of 20.
+# (added 2026-12-29, after the first good run: delete nothing, the script sees code/ is newer and rebuilds.)
 # The test's own code/ supplies SIZE.h, SEAICE_SIZE.h and packages.conf (exf, seaice, diagnostics; thsice is built but
 # not used). Compiler: gfortran with MITgcm's linux_amd64_gfortran options (big-endian I/O). If gfortran is not on
 # the PATH the script tries `module load gcc`.
 #
 # THE SEA ICE: i156's data.seaice, all of it (pasted by the user 2026-12-02), and checkpoint68u defaults for the rest:
-#   SEAICE_no_slip F, SEAICE_clipVelocities T (no effect, see above), SEAICEadvScheme 30, SEAICE_drag 0.002,
+#   SEAICE_no_slip F, SEAICE_clipVelocities T (in effect, see above), SEAICEadvScheme 30, SEAICE_drag 0.002,
 #   IMAX_TICE 6, SEAICE_salt0 4, LSR_ERROR 1e-5, SEAICEnonLinIterMax 2, SEAICE_waterTurnAngle 17,
 #   SEAICE_multDim 7, SEAICEpressReplFac 0, SEAICE_strength 15e3, SEAICE_cStar 15.
 #   NOTE i156 does NOT set SEAICE_tempFrz0 / dTempFrz_dS, so its freezing point is the default 0.0901 - 0.0575 S
@@ -352,3 +359,9 @@ env = compiler_env()
 exe = build(env)
 foreach(c -> run_case(c, exe, env), CASES)
 @info "reference cases done: $(join(CASES, ", ")) in $OUT"
+
+# what the cases did (inspect.jl), then the port's thermodynamics against them (compare_thermo.jl), each in its own
+# process with the same OUT
+for script in ("inspect.jl", "compare_thermo.jl")
+    run(addenv(`$(Base.julia_cmd()) --startup-file=no $(joinpath(HERE, script))`, "OUT" => OUT))
+end
