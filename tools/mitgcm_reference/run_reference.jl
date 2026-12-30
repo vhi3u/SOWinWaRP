@@ -1,6 +1,6 @@
 # ==============================================================================================================
 # run_reference.jl -- MITgcm checkpoint68u's sea ice, built as B-SOSE built it and run with i156's data.seaice,
-# on five small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
+# on six small cases. These are the reference answers the NumericalEarth port (src/MITgcmSeaIce/) is checked
 # against, field by field.
 #
 #     julia tools/mitgcm_reference/run_reference.jl      # then inspect.jl and compare_thermo/_adv/_dyn.jl
@@ -60,6 +60,13 @@
 #                  the south wall plus an eddy (peak 0.15 m/s) -- moving a patchy pack: 90 % with a 11 x 7 open lead,
 #                  thickness varying along the channel, open water in the north rows. Scheme 30 at the edges of
 #                  the pack, the lead and the coast, and reg_ridge capping the area where the drift piles ice up.
+#   sph            `full` on a SPHERICAL POLAR grid like B-SOSE's (added 2026-12-30, stage 4a): 0.5° in longitude,
+#                  Mercator-like rows (delY = 0.5° cos(lat), from 72°S to about 64.5°S), f = 2 Omega sin(lat) with
+#                  B-SOSE's rotationPeriod 86164 s, default rSphere 6370 km. The metric terms (tan(lat)/rSphere) and
+#                  every grid array (dxC, dxF, dxG, dxV, dyU, rAw, rAs, rAz, ...) differ here, where on the Cartesian
+#                  cases they are all one number and the metric terms are zero. The cells are 0.5° (17-19 km)
+#                  rather than B-SOSE's 1/6° so the metric terms are 3x larger than B-SOSE's. MITgcm writes its
+#                  grid arrays (DXC.data, RAZ.data, ...) into the run folder; compare_dyn.jl reads them.
 # OUTPUT per case (MDS .data/.meta, every 6 hours; MITgcm's own names):
 #   state.*        snapshots: SIarea SIheff SIhsnow SIuice SIvice SItices THETA SIpress
 #   fluxes.*       6-hour means: oceQnet oceQsw oceFWflx oceSflux oceTAUX oceTAUY SIatmQnt SIatmFW SIqnet SIempmr SIsnPrcp
@@ -81,7 +88,7 @@
 # ENV
 #     MITGCM_DIR   MITgcm checkout to use or create (default ~/MITgcm_c68u, cloned at tag checkpoint68u)
 #     OUT          (default output/mitgcm_reference)
-#     CASES        comma-separated subset (default all five)
+#     CASES        comma-separated subset (default all six)
 # ==============================================================================================================
 
 const HERE   = @__DIR__
@@ -89,7 +96,7 @@ const REPO   = normpath(joinpath(HERE, "..", ".."))
 const ROOT   = expanduser(get(ENV, "MITGCM_DIR", "~/MITgcm_c68u"))
 const OUT    = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
 const TAG    = "checkpoint68u"
-const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv"]
+const ALL_CASES = ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph"]
 const CASES  = haskey(ENV, "CASES") ? String.(split(ENV["CASES"], ",")) : ALL_CASES
 all(in(ALL_CASES), CASES) || error("CASES must be among $(join(ALL_CASES, ", "))")
 
@@ -97,6 +104,16 @@ all(in(ALL_CASES), CASES) || error("CASES must be among $(join(ALL_CASES, ", "))
 const NX, NY = 80, 42
 const DT     = 1200.0
 const F0     = -1.3e-4
+# the sph case's spherical polar grid: 0.5° in longitude, rows of 0.5° cos(lat) from 72°S (Mercator-like, as B-SOSE)
+const SPH_DLON, SPH_LAT0, SPH_ROTATION = 0.5, -72.0, 86164.0
+function sph_delY()
+    lat, d = SPH_LAT0, Float64[]
+    for _ in 1:NY
+        push!(d, round(SPH_DLON * cosd(lat), digits = 6))
+        lat += d[end]
+    end
+    return d
+end
 const S_REF  = 34.0
 const ATMRHO = 1.2                      # EXF default, used only to turn RH into specific humidity as EXF's own
 const CVAP_FAC, CVAP_EXP = 640380.0, 5107.4
@@ -222,7 +239,19 @@ function write_inputs(dir, season, depth; drift = false)
 end
 
 # ── 4. namelists ──────────────────────────────────────────────────────────────────────────────────────────────
-data_nml(inp, nsteps) = """
+coriolis_nml(grid) = grid == :spherical ? " rotationPeriod = $SPH_ROTATION," : " f0 = $F0,\n beta = 0.,"
+grid_nml(grid) = grid == :spherical ? """
+ usingSphericalPolarGrid = .TRUE.,
+ delX = $(NX)*$(SPH_DLON),
+ delY = $(join([join(string.(r), ", ") for r in Iterators.partition(sph_delY(), 8)], ",\n       ")),
+ xgOrigin = 0.,
+ ygOrigin = $(SPH_LAT0),""" : """
+ usingCartesianGrid = .TRUE.,
+ delX = $(NX)*5.E3,
+ delY = $(NY)*5.E3,
+ ygOrigin = -110.E3,"""
+
+data_nml(inp, nsteps, grid) = """
  &PARM01
  tRef = $(inp.T0),
  sRef = $S_REF,
@@ -241,8 +270,7 @@ data_nml(inp, nsteps) = """
  tempAdvection = .FALSE.,
  saltStepping = .FALSE.,
  momStepping = .FALSE.,
- f0 = $F0,
- beta = 0.,
+$(coriolis_nml(grid))
  useJamartWetPoints = .TRUE.,
  rigidLid = .FALSE.,
  implicitFreeSurface = .TRUE.,
@@ -266,10 +294,7 @@ data_nml(inp, nsteps) = """
  monitorSelect = 2,
  &
  &PARM04
- usingCartesianGrid = .TRUE.,
- delX = $(NX)*5.E3,
- delY = $(NY)*5.E3,
- ygOrigin = -110.E3,
+$(grid_nml(grid))
  delR = 10.,
  &
  &PARM05
@@ -365,11 +390,12 @@ const PKG_NML    = " &PACKAGES\n useEXF = .TRUE.,\n useSEAICE = .TRUE.,\n useDia
 const EEDATA_NML = " &EEPARMS\n nTx = 1,\n nTy = 1,\n &\n"
 
 const CASE_SPEC = Dict(
-    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false),
-    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false),
-    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false),
-    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false),
-    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true),
+    "thermo_winter" => (season = :winter, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian),
+    "thermo_summer" => (season = :summer, thermo = true,  dynamics = false, days = 30, coast = false, drift = false, grid = :cartesian),
+    "dyn"           => (season = :winter, thermo = false, dynamics = true,  days = 10, coast = true,  drift = false, grid = :cartesian),
+    "full"          => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :cartesian),
+    "adv"           => (season = :winter, thermo = false, dynamics = false, days = 10, coast = true,  drift = true,  grid = :cartesian),
+    "sph"           => (season = :winter, thermo = true,  dynamics = true,  days = 30, coast = true,  drift = false, grid = :spherical),
 )
 
 # ── 5. run ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -380,7 +406,7 @@ function run_case(name, exe, env)
     mkpath(dir)
     inp = write_inputs(dir, c.season, c.coast ? triangle_depth() : flat_depth(); c.drift)
     nsteps = round(Int, c.days * 86400 / DT)
-    write(joinpath(dir, "data"), data_nml(inp, nsteps))
+    write(joinpath(dir, "data"), data_nml(inp, nsteps, c.grid))
     write(joinpath(dir, "data.exf"), exf_nml(inp))
     write(joinpath(dir, "data.seaice"), seaice_nml(inp; c.thermo, c.dynamics))
     write(joinpath(dir, "data.diagnostics"), diagnostics_nml(c.dynamics))

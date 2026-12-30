@@ -7,7 +7,7 @@
 # the top-cell temperature and the ice speed, the largest ice speed, and a check that the case did what it was
 # built to do:
 #   thermo_winter  ice volume grows                    thermo_summer  ice volume falls
-#   dyn, full      ice moves, and |u|, |v| <= 0.40 m/s everywhere (i156's SEAICE_clipVelocities)
+#   dyn, full, sph ice moves, and |u|, |v| <= 0.40 m/s everywhere (i156's SEAICE_clipVelocities)
 #   adv            the ice moves (the thickness field changes by > 1 cm somewhere) and stays finite. The volume
 #                  change is printed, not judged: the fixed velocity drives ice into the coast with no ice strength
 #                  to stop it, scheme 30 (no limiter) rings below zero around the growing pile, and reg_ridge's reset
@@ -75,4 +75,4 @@ function inspect_case(name)
     println("SCORE mitgcm_reference $name $(ok ? "PASS" : "FAIL") $what")
 end
 
-foreach(inspect_case, ["thermo_winter", "thermo_summer", "dyn", "full", "adv"])
+foreach(inspect_case, ["thermo_winter", "thermo_summer", "dyn", "full", "adv", "sph"])

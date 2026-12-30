@@ -20,34 +20,52 @@
 # MITgcm runs this per tile with a 3-cell halo (the X pass also updates the halo rows the Y pass needs); for a
 # periodic domain that is exactly the periodic-index version below.
 #
-# Here the domain is periodic in both directions (as MITgcm's is without exch2: walls come from land cells) and the
-# grid is uniform (dx, dy): that is the reference channel. Stage 4 swaps in the NumericalEarth grid; the per-face
-# flux function `dst3_flux` is grid-agnostic and GPU-ready.
+# The domain is periodic in both directions (as MITgcm's is without exch2: walls come from land cells). The grid is
+# MITgcm's own arrays (dxC, dyC, dxG, dyG, rA), so the port runs on any orthogonal grid: the uniform Cartesian
+# reference channel (`AdvectionGrid(maskC, dx, dy)`), the spherical one (stage 4a, MITgcm's grid files) or
+# NumericalEarth's. The per-face flux function `dst3_flux` is grid-agnostic and GPU-ready.
 
 """
     AdvectionGrid(maskC, dx, dy)
+    AdvectionGrid(maskC, metrics)
 
-A uniform, doubly periodic C grid for the sea-ice advection: `maskC` (HEFFM, 1 ocean / 0 land, size Nx × Ny),
-cell sizes `dx`, `dy` (m). `maskW[i,j]` (SIMaskU) is 1 where cells (i-1,j) and (i,j) are both wet, `maskS[i,j]`
-(SIMaskV) where (i,j-1) and (i,j) are; face (i,j) is the west/south face of cell (i,j), as in MITgcm.
+A doubly periodic C grid for the sea-ice advection. `maskC` is HEFFM (1 ocean / 0 land, size Nx × Ny);
+`maskW[i,j]` (SIMaskU) is 1 where cells (i-1,j) and (i,j) are both wet, `maskS[i,j]` (SIMaskV) where (i,j-1) and
+(i,j) are; face (i,j) is the west/south face of cell (i,j), as in MITgcm. With numbers `dx`, `dy` (m) the grid is
+uniform Cartesian; otherwise `metrics` holds MITgcm's arrays by name, each Nx × Ny: `dxC`, `dyC` (between
+centres, on the west/south faces), `dxG`, `dyG` (the south/west cell edges) and `rA` (cell area).
 """
-struct AdvectionGrid{FT, M}
+struct AdvectionGrid{M}
     maskC::M
     maskW::M
     maskS::M
-    dx::FT
-    dy::FT
-    recip_rA::FT
-    recip_dx::FT
-    recip_dy::FT
+    dxG::M
+    dyG::M
+    recip_dxC::M
+    recip_dyC::M
+    recip_rA::M
 end
 
-function AdvectionGrid(maskC::AbstractMatrix{FT}, dx, dy) where FT
+function face_masks(maskC)
     Nx, Ny = size(maskC)
     maskW = [maskC[i, j] * maskC[mod1(i - 1, Nx), j] for i in 1:Nx, j in 1:Ny]
     maskS = [maskC[i, j] * maskC[i, mod1(j - 1, Ny)] for i in 1:Nx, j in 1:Ny]
-    rA = FT(dx) * FT(dy)
-    return AdvectionGrid(maskC, maskW, maskS, FT(dx), FT(dy), 1 / rA, 1 / FT(dx), 1 / FT(dy))
+    return maskW, maskS
+end
+
+# MITgcm's recip_* arrays: 1/x where x is not zero (ini_masks_etc.F)
+recip(A) = map(x -> iszero(x) ? zero(x) : 1 / x, A)
+
+function AdvectionGrid(maskC::AbstractMatrix{FT}, metrics::NamedTuple) where FT
+    maskW, maskS = face_masks(maskC)
+    m = map(A -> FT.(A), metrics)
+    return AdvectionGrid(maskC, maskW, maskS, m.dxG, m.dyG, recip(m.dxC), recip(m.dyC), recip(m.rA))
+end
+
+function AdvectionGrid(maskC::AbstractMatrix{FT}, dx::Real, dy::Real) where FT
+    maskW, maskS = face_masks(maskC)
+    c(x) = fill(FT(x), size(maskC))
+    return AdvectionGrid(maskC, maskW, maskS, c(dx), c(dy), c(1 / FT(dx)), c(1 / FT(dy)), c(1 / (FT(dx) * FT(dy))))
 end
 
 """
@@ -56,7 +74,7 @@ end
 gad_dst3_adv_x.F (and _y) for one face: the flux of a tracer through the face between the cells holding `Tm1`
 (upstream for positive `trans`) and `T0`, with `Tm2` and `Tp1` the next cells out; `mm1`, `m0`, `mp1` the face
 masks (maskW/maskS) of the faces at i-1, i, i+1; `trans` the volume transport through the face (u dyG SIMaskU),
-`vel` the velocity there, `recip_dc` 1/dxC (1/dyC). MITgcm's operation order, so it agrees to the last bit.
+`vel` the velocity there, `recip_dc` 1/dxC (1/dyC) at the face. MITgcm's operation order, so it agrees to the last bit.
 """
 @inline function dst3_flux(trans, vel, dt, recip_dc, Tm2, Tm1, T0, Tp1, mm1, m0, mp1)
     Rjp = (Tp1 - T0) * mp1
@@ -75,7 +93,7 @@ end
 
 seaice_advdiff.F: uTrans = UICE * (dyG * SIMaskU), vTrans = VICE * (dxG * SIMaskV).
 """
-ice_transports(u, v, g::AdvectionGrid) = (u .* (g.dy .* g.maskW), v .* (g.dx .* g.maskS))
+ice_transports(u, v, g::AdvectionGrid) = (u .* (g.dyG .* g.maskW), v .* (g.dxG .* g.maskS))
 
 """
     advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (similar(fld), similar(fld), similar(fld)))
@@ -90,20 +108,20 @@ function advect!(fld, u, v, uTrans, vTrans, g::AdvectionGrid, dt; work = (simila
     # X pass: the flux through every west face, from the field as it is
     @inbounds for j in 1:Ny, i in 1:Nx
         im1, im2, ip1 = mod1(i - 1, Nx), mod1(i - 2, Nx), mod1(i + 1, Nx)
-        af[i, j] = dst3_flux(uTrans[i, j], u[i, j], dt, g.recip_dx, fld[im2, j], fld[im1, j], fld[i, j],
+        af[i, j] = dst3_flux(uTrans[i, j], u[i, j], dt, g.recip_dxC[i, j], fld[im2, j], fld[im1, j], fld[i, j],
                              fld[ip1, j], g.maskW[im1, j], g.maskW[i, j], g.maskW[ip1, j])
     end
     @inbounds for j in 1:Ny, i in 1:Nx
-        T1[i, j] = fld[i, j] - dt * g.maskC[i, j] * g.recip_rA * (af[mod1(i + 1, Nx), j] - af[i, j])
+        T1[i, j] = fld[i, j] - dt * g.maskC[i, j] * g.recip_rA[i, j] * (af[mod1(i + 1, Nx), j] - af[i, j])
     end
     # Y pass: the flux through every south face, from the X-updated field
     @inbounds for j in 1:Ny, i in 1:Nx
         jm1, jm2, jp1 = mod1(j - 1, Ny), mod1(j - 2, Ny), mod1(j + 1, Ny)
-        af[i, j] = dst3_flux(vTrans[i, j], v[i, j], dt, g.recip_dy, T1[i, jm2], T1[i, jm1], T1[i, j],
+        af[i, j] = dst3_flux(vTrans[i, j], v[i, j], dt, g.recip_dyC[i, j], T1[i, jm2], T1[i, jm1], T1[i, j],
                              T1[i, jp1], g.maskS[i, jm1], g.maskS[i, j], g.maskS[i, jp1])
     end
     @inbounds for j in 1:Ny, i in 1:Nx
-        T2[i, j] = T1[i, j] - dt * g.maskC[i, j] * g.recip_rA * (af[i, mod1(j + 1, Ny)] - af[i, j])
+        T2[i, j] = T1[i, j] - dt * g.maskC[i, j] * g.recip_rA[i, j] * (af[i, mod1(j + 1, Ny)] - af[i, j])
     end
     # seaice_advdiff.F: gFld = (localTij - iceFld)/dt, then fld = HEFFM * (fld + dt * gFld)
     @inbounds for j in 1:Ny, i in 1:Nx

@@ -26,9 +26,11 @@
 # therefore depends on the tile layout; `DynamicsGrid` takes it (`tile`, `halo`) so the port reproduces any
 # layout. Everything else in the step does not depend on the tiles.
 #
-# The grid here is the reference's: uniform Cartesian, doubly periodic (walls from land cells), f-plane. The
-# metric terms (k1AtC, k2AtC, k1AtZ, k2AtZ) are zero on it and are left out; stage 4 adds them with the
-# NumericalEarth grid. Arithmetic is written in MITgcm's order of operations so the two agree to round-off.
+# THE GRID. MITgcm's own arrays (DynamicsGrid): dxF, dyF, dxV, dyU, rAz, rAw, rAs, fCori at centres and the
+# metric-term coefficients k1AtC, k2AtC, k1AtZ, k2AtZ (seaice_init_fixed.F). On the uniform Cartesian reference
+# they are constants and the k's are zero; on a spherical polar grid (B-SOSE's, stage 4a) k1 = 0,
+# k2AtC = -tan(phi at C)/rSphere and k2AtZ = -tan(phi at V)/rSphere (SEAICEuseMetricTerms, default TRUE).
+# Arithmetic is written in MITgcm's order of operations so the two agree to round-off.
 
 """
     DynamicsParameters(; Δt, kwargs...)
@@ -79,23 +81,55 @@ i156_dynamics(FT = Float64; Δt, ρ₀ = 1035.0, kwargs...) =
     DynamicsParameters{FT}(; Δt = FT(Δt), ρ₀ = FT(ρ₀), kwargs...)
 
 """
-    DynamicsGrid(adv::AdvectionGrid, f; tile = size(adv.maskC), halo = (1, 1))
+    DynamicsGrid(adv::AdvectionGrid, f::Real; tile = size(adv.maskC), halo = (1, 1))
+    DynamicsGrid(adv::AdvectionGrid, metrics, fCori; tanPhiAtU = nothing, tanPhiAtV = nothing,
+                 rSphere = 6370e3, tile, halo)
 
-The advection grid plus the Coriolis parameter `f` (a number: f-plane) and MITgcm's tile layout for the LSR
-solver: `tile = (sNx, sNy)` cells per tile (they must divide the domain), `halo = (SEAICE_OLx, SEAICE_OLy)`
-(MITgcm's default is OLx - 2, OLy - 2).
+The advection grid plus what the dynamics needs, and MITgcm's tile layout for the LSR solver: `tile = (sNx, sNy)`
+cells per tile (they must divide the domain), `halo = (SEAICE_OLx, SEAICE_OLy)` (MITgcm's default OLx - 2, OLy - 2).
+
+With a number `f` the grid is the uniform Cartesian f-plane (spacings from `adv`, no metric terms). Otherwise
+`metrics` holds MITgcm's arrays by name, each Nx × Ny: `dxF`, `dyF` (cell widths through the centre), `dxV` (at the
+corner, along x), `dyU` (at the corner, along y), `rAz` (corner area), `rAw`, `rAs` (west/south face areas);
+`fCori` is the Coriolis parameter at the centres (an array). For a spherical polar grid pass `tanPhiAtU`
+(tan of the latitude of the centre row) and `tanPhiAtV` (of the south face row), each Nx × Ny, and `rSphere`.
 """
-struct DynamicsGrid{FT, G}
+struct DynamicsGrid{G, M}
     adv::G
-    f::FT
+    dxF::M; dyF::M; dxV::M; dyU::M
+    recip_dxF::M; recip_dyF::M; recip_dxV::M; recip_dyU::M
+    rAz::M; recip_rAw::M; recip_rAs::M
+    fCori::M
+    k1AtC::M; k2AtC::M; k1AtZ::M; k2AtZ::M
     tile::Tuple{Int, Int}
     halo::Tuple{Int, Int}
 end
 
-function DynamicsGrid(adv::AdvectionGrid{FT}, f; tile = size(adv.maskC), halo = (1, 1)) where FT
+function DynamicsGrid(adv::AdvectionGrid, metrics::NamedTuple, fCori::AbstractMatrix;
+                      tanPhiAtU = nothing, tanPhiAtV = nothing, rSphere = 6370e3,
+                      tile = size(adv.maskC), halo = (1, 1))
+    FT = eltype(adv.maskC)
     Nx, Ny = size(adv.maskC)
     (Nx % tile[1] == 0 && Ny % tile[2] == 0) || error("tile $tile does not divide the domain ($Nx, $Ny)")
-    return DynamicsGrid{FT, typeof(adv)}(adv, FT(f), tile, halo)
+    m = map(A -> FT.(A), metrics)
+    z = zeros(FT, Nx, Ny)
+    if tanPhiAtU === nothing
+        k2AtC, k2AtZ = z, copy(z)
+    else
+        recip_rSphere = 1 / FT(rSphere)
+        k2AtC = -FT.(tanPhiAtU) .* recip_rSphere
+        k2AtZ = -FT.(tanPhiAtV) .* recip_rSphere
+    end
+    return DynamicsGrid(adv, m.dxF, m.dyF, m.dxV, m.dyU, recip(m.dxF), recip(m.dyF), recip(m.dxV), recip(m.dyU),
+                        m.rAz, recip(m.rAw), recip(m.rAs), FT.(fCori), copy(z), k2AtC, copy(z), k2AtZ, tile, halo)
+end
+
+function DynamicsGrid(adv::AdvectionGrid, f::Real; tile = size(adv.maskC), halo = (1, 1))
+    FT = eltype(adv.maskC)
+    dx, dy = adv.dxG[1, 1], adv.dyG[1, 1]
+    c(x) = fill(FT(x), size(adv.maskC))
+    metrics = (dxF = c(dx), dyF = c(dy), dxV = c(dx), dyU = c(dy), rAz = c(dx * dy), rAw = c(dx * dy), rAs = c(dx * dy))
+    return DynamicsGrid(adv, metrics, c(f); tile, halo)
 end
 
 """
@@ -127,7 +161,7 @@ function air_stress!(taux, tauy, uIce, vIce, uwind, vwind, g::DynamicsGrid, p::D
     a = g.adv
     deg2rad = 2 * π / 360
     SINWIN = sin(p.air_turn * deg2rad); COSWIN = cos(p.air_turn * deg2rad)
-    sgn = copysign(abs(SINWIN), g.f)
+    sg(i, j) = copysign(abs(SINWIN), g.fCori[i, j])          # SIGN(SINWIN, fCori)
     ut(i, j) = uwind[i, j] - 0.5 * (uIce[i, j] + uIce[wrap(i + 1, Nx), j])
     vt(i, j) = vwind[i, j] - 0.5 * (vIce[i, j] + vIce[i, wrap(j + 1, Ny)])
     function cdair(i, j)
@@ -137,10 +171,10 @@ function air_stress!(taux, tauy, uIce, vIce, uwind, vwind, g::DynamicsGrid, p::D
     end
     @inbounds for j in 1:Ny, i in 1:Nx
         im, jm = wrap(i - 1, Nx), wrap(j - 1, Ny)
-        taux[i, j] = 0.5 * (cdair(i, j) * (COSWIN * ut(i, j) - sgn * vt(i, j)) +
-                            cdair(im, j) * (COSWIN * ut(im, j) - sgn * vt(im, j))) * a.maskW[i, j]
-        tauy[i, j] = 0.5 * (cdair(i, j) * (sgn * ut(i, j) + COSWIN * vt(i, j)) +
-                            cdair(i, jm) * (sgn * ut(i, jm) + COSWIN * vt(i, jm))) * a.maskS[i, j]
+        taux[i, j] = 0.5 * (cdair(i, j) * (COSWIN * ut(i, j) - sg(i, j) * vt(i, j)) +
+                            cdair(im, j) * (COSWIN * ut(im, j) - sg(im, j) * vt(im, j))) * a.maskW[i, j]
+        tauy[i, j] = 0.5 * (cdair(i, j) * (sg(i, j) * ut(i, j) + COSWIN * vt(i, j)) +
+                            cdair(i, jm) * (sg(i, jm) * ut(i, jm) + COSWIN * vt(i, jm))) * a.maskS[i, j]
     end
     return taux, tauy
 end
@@ -164,18 +198,26 @@ end
 """
     strain_rates!(e11, e22, e12, u, v, g)
 
-seaice_calc_strainrates.F, free slip: e11, e22 at centres, e12 at corners (zero unless all 4 cells are ocean).
+seaice_calc_strainrates.F, free slip: e11, e22 at centres, e12 at corners (zero unless all 4 cells are ocean),
+with the metric terms.
 """
 function strain_rates!(e11, e22, e12, u, v, g::DynamicsGrid)
-    a = g.adv; M = a.maskC
+    M = g.adv.maskC
     Nx, Ny = size(u)
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jp, im, jm = wrap(i + 1, Nx), wrap(j + 1, Ny), wrap(i - 1, Nx), wrap(j - 1, Ny)
-        e11[i, j] = a.recip_dx * (u[ip, j] - u[i, j])
-        e22[i, j] = a.recip_dy * (v[i, jp] - v[i, j])
-        dudy = (u[i, j] - u[i, jm]) * a.recip_dy
-        dvdx = (v[i, j] - v[im, j]) * a.recip_dx
-        e12[i, j] = 0.5 * (dudy + dvdx) * M[i, j] * M[im, j] * M[i, jm] * M[im, jm]
+        dudx = g.recip_dxF[i, j] * (u[ip, j] - u[i, j])
+        uave = 0.5 * (u[i, j] + u[ip, j])
+        dvdy = g.recip_dyF[i, j] * (v[i, jp] - v[i, j])
+        vave = 0.5 * (v[i, j] + v[i, jp])
+        e11[i, j] = dudx + vave * g.k2AtC[i, j]
+        e22[i, j] = dvdy + uave * g.k1AtC[i, j]
+        dudy = (u[i, j] - u[i, jm]) * g.recip_dyU[i, j]
+        uaveZ = 0.5 * (u[i, j] + u[i, jm])
+        dvdx = (v[i, j] - v[im, j]) * g.recip_dxV[i, j]
+        vaveZ = 0.5 * (v[i, j] + v[im, j])
+        e12[i, j] = 0.5 * (dudy + dvdx - g.k1AtZ[i, j] * vaveZ - g.k2AtZ[i, j] * uaveZ) *
+                    M[i, j] * M[im, j] * M[i, jm] * M[im, jm]
     end
     return e11, e22, e12
 end
@@ -192,12 +234,12 @@ function viscosities!(w::DynamicsWorkspace, g::DynamicsGrid, p::DynamicsParamete
     Nx, Ny = size(M)
     recip_efr2 = 1 / p.eccfr^2
     recip_efr4 = p.eccen^2 / p.eccfr^4
-    rA = a.dx * a.dy                       # rA = rAz on the uniform grid
     tns = p.tensilFac
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jp = wrap(i + 1, Nx), wrap(j + 1, Ny)
-        e12Csq = 0.25 * a.recip_rA * (rA * w.e12[i, j]^2 + rA * w.e12[ip, j]^2 +
-                                      rA * w.e12[i, jp]^2 + rA * w.e12[ip, jp]^2)
+        rAz = g.rAz
+        e12Csq = 0.25 * a.recip_rA[i, j] * (rAz[i, j] * w.e12[i, j]^2 + rAz[ip, j] * w.e12[ip, j]^2 +
+                                            rAz[i, jp] * w.e12[i, jp]^2 + rAz[ip, jp] * w.e12[ip, jp]^2)
         ep = w.e11[i, j] + w.e22[i, j]
         em = w.e11[i, j] - w.e22[i, j]
         shearDefSq = em * em + 4.0 * e12Csq
@@ -253,19 +295,19 @@ function lsr_system!(w::DynamicsWorkspace, uVel, vVel, g::DynamicsGrid, p::Dynam
     Nx, Ny = size(M)
     deg2rad = 2 * π / 360
     SINWAT = sin(p.water_turn * deg2rad); COSWAT = cos(p.water_turn * deg2rad)
-    sgn = copysign(abs(SINWAT), g.f)
-    f = g.f
+    f = g.fCori
     uC, vC, DW = w.uC, w.vC, w.DWATN
     @inbounds for I in eachindex(M)
         w.epz[I] = w.eta[I] + w.zeta[I]
         w.zme[I] = w.zeta[I] - w.eta[I]
     end
-    rdx, rdy = a.recip_dx, a.recip_dy
-    rAw = a.recip_rA                    # recip_rAw = recip_rAs = recip_rA on the uniform grid
-    dx, dy = a.dx, a.dy
+    dxF, dyF, dxV, dyU = g.dxF, g.dyF, g.dxV, g.dyU
+    rdxF, rdyF, rdxV, rdyU = g.recip_dxF, g.recip_dyF, g.recip_dxV, g.recip_dyU
+    k1C, k2C, k1Z, k2Z = g.k1AtC, g.k2AtC, g.k1AtZ, g.k2AtZ
     bdf = 1.0 / p.Δt
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jp, im, jm = wrap(i + 1, Nx), wrap(j + 1, Ny), wrap(i - 1, Nx), wrap(j - 1, Ny)
+        sgn = copysign(abs(SINWAT), f[i, j])
         # forcing: fxTmp + ocean drag (the part with the ocean velocity and the turning), times the face area
         FX = w.fxTmp[i, j] +
              (0.5 * (DW[i, j] + DW[im, j]) * COSWAT * uVel[i, j] -
@@ -276,10 +318,10 @@ function lsr_system!(w::DynamicsWorkspace, uVel, vVel, g::DynamicsGrid, p::Dynam
               sgn * 0.5 * (DW[i, j] * 0.5 * (uVel[i, j] - uC[i, j] + uVel[ip, j] - uC[ip, j]) +
                            DW[i, jm] * 0.5 * (uVel[i, jm] - uC[i, jm] + uVel[ip, jm] - uC[ip, jm]))) * w.areaS[i, j]
         # Coriolis
-        FX = FX + 0.5 * (w.massC[i, j] * f * 0.5 * (vC[i, j] + vC[i, jp]) +
-                         w.massC[im, j] * f * 0.5 * (vC[im, j] + vC[im, jp]))
-        FY = FY - 0.5 * (w.massC[i, j] * f * 0.5 * (uC[i, j] + uC[ip, j]) +
-                         w.massC[i, jm] * f * 0.5 * (uC[i, jm] + uC[ip, jm]))
+        FX = FX + 0.5 * (w.massC[i, j] * f[i, j] * 0.5 * (vC[i, j] + vC[i, jp]) +
+                         w.massC[im, j] * f[im, j] * 0.5 * (vC[im, j] + vC[im, jp]))
+        FY = FY - 0.5 * (w.massC[i, j] * f[i, j] * 0.5 * (uC[i, j] + uC[ip, j]) +
+                         w.massC[i, jm] * f[i, jm] * 0.5 * (uC[i, jm] + uC[ip, jm]))
         w.FX[i, j] = FX * mU[i, j]
         w.FY[i, j] = FY * mV[i, j]
     end
@@ -287,43 +329,57 @@ function lsr_system!(w::DynamicsWorkspace, uVel, vVel, g::DynamicsGrid, p::Dynam
     s11, s12 = w.s1, w.s2
     @inbounds for j in 1:Ny, i in 1:Nx
         im, jm, jp = wrap(i - 1, Nx), wrap(j - 1, Ny), wrap(j + 1, Ny)
-        s11[i, j] = w.zme[i, j] * (vC[i, jp] - vC[i, j]) * rdy - 0.5 * w.press[i, j]
+        s11[i, j] = w.zme[i, j] * (vC[i, jp] - vC[i, j]) * rdyF[i, j] +
+                    w.epz[i, j] * k2C[i, j] * 0.5 * (vC[i, jp] + vC[i, j]) -
+                    0.5 * w.press[i, j]
         hFacM = mV[i, j] - mV[im, j]
-        s12[i, j] = w.etaZ[i, j] * ((vC[i, j] - vC[im, j]) * rdx) * M[i, j] * M[im, j] * M[i, jm] * M[im, jm] +
-                    w.etaZ[i, j] * rdx * (vC[i, j] + vC[im, j]) * hFacM * 2.0
+        s12[i, j] = w.etaZ[i, j] * ((vC[i, j] - vC[im, j]) * rdxV[i, j] - k1Z[i, j] * 0.5 * (vC[i, j] + vC[im, j])) *
+                    M[i, j] * M[im, j] * M[i, jm] * M[im, jm] +
+                    w.etaZ[i, j] * rdxV[i, j] * (vC[i, j] + vC[im, j]) * hFacM * 2.0
     end
     @inbounds for j in 1:Ny, i in 1:Nx
         im, jp = wrap(i - 1, Nx), wrap(j + 1, Ny)
-        w.rhsU[i, j] = w.FX[i, j] + rAw * mU[i, j] * (dy * s11[i, j] - dy * s11[im, j] + dx * s12[i, jp] - dx * s12[i, j])
+        w.rhsU[i, j] = w.FX[i, j] + g.recip_rAw[i, j] * mU[i, j] *
+                       (dyF[i, j] * s11[i, j] - dyF[im, j] * s11[im, j] + dxV[i, jp] * s12[i, jp] - dxV[i, j] * s12[i, j])
     end
     # SEAICE_LSR_RHSV: sig22 at centres, sig12 at corners
     s22 = w.s1
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, im, jm = wrap(i + 1, Nx), wrap(i - 1, Nx), wrap(j - 1, Ny)
-        s22[i, j] = w.zme[i, j] * (uC[ip, j] - uC[i, j]) * rdx - 0.5 * w.press[i, j]
+        s22[i, j] = w.zme[i, j] * (uC[ip, j] - uC[i, j]) * rdxF[i, j] +
+                    w.epz[i, j] * k1C[i, j] * 0.5 * (uC[ip, j] + uC[i, j]) -
+                    0.5 * w.press[i, j]
         hFacM = mU[i, j] - mU[i, jm]
-        s12[i, j] = w.etaZ[i, j] * ((uC[i, j] - uC[i, jm]) * rdy) * M[i, j] * M[im, j] * M[i, jm] * M[im, jm] +
-                    w.etaZ[i, j] * rdy * (uC[i, j] + uC[i, jm]) * hFacM * 2.0
+        s12[i, j] = w.etaZ[i, j] * ((uC[i, j] - uC[i, jm]) * rdyU[i, j] - k2Z[i, j] * 0.5 * (uC[i, j] + uC[i, jm])) *
+                    M[i, j] * M[im, j] * M[i, jm] * M[im, jm] +
+                    w.etaZ[i, j] * rdyU[i, j] * (uC[i, j] + uC[i, jm]) * hFacM * 2.0
     end
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jm = wrap(i + 1, Nx), wrap(j - 1, Ny)
-        w.rhsV[i, j] = w.FY[i, j] + rAw * mV[i, j] * (dy * s12[ip, j] - dy * s12[i, j] + dx * s22[i, j] - dx * s22[i, jm])
+        w.rhsV[i, j] = w.FY[i, j] + g.recip_rAs[i, j] * mV[i, j] *
+                       (dyU[ip, j] * s12[ip, j] - dyU[i, j] * s12[i, j] + dxF[i, j] * s22[i, j] - dxF[i, jm] * s22[i, jm])
     end
-    # SEAICE_LSR_CALC_COEFFS: UXX at centres, UYY at corners, VXX at corners, VYY at centres (metric terms 0)
-    UXX(i, j) = dy * w.epz[i, j] * rdx
-    UYY(i, j) = dx * (w.etaZ[i, j] + 0.0 * w.zetaZ[i, j]) * rdy
-    VXX(i, j) = dy * (w.etaZ[i, j] + 0.0 * w.zetaZ[i, j]) * rdx
-    VYY(i, j) = dx * w.epz[i, j] * rdy
+    # SEAICE_LSR_CALC_COEFFS: UXX, UXM, VYY, VYM at centres, UYY, UYM, VXX, VXM at corners (strImpCplFac 0)
+    UXX(i, j) = dyF[i, j] * w.epz[i, j] * rdxF[i, j]
+    UXM(i, j) = dyF[i, j] * w.zme[i, j] * k1C[i, j] * 0.5
+    UYY(i, j) = dxV[i, j] * (w.etaZ[i, j] + 0.0 * w.zetaZ[i, j]) * rdyU[i, j]
+    UYM(i, j) = dxV[i, j] * w.etaZ[i, j] * k2Z[i, j] * 0.5
+    VXX(i, j) = dyU[i, j] * (w.etaZ[i, j] + 0.0 * w.zetaZ[i, j]) * rdxV[i, j]
+    VXM(i, j) = dyU[i, j] * w.etaZ[i, j] * k1Z[i, j] * 0.5
+    VYY(i, j) = dxF[i, j] * w.epz[i, j] * rdyF[i, j]
+    VYM(i, j) = dxF[i, j] * w.zme[i, j] * k2C[i, j] * 0.5
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jp, im, jm = wrap(i + 1, Nx), wrap(j + 1, Ny), wrap(i - 1, Nx), wrap(j - 1, Ny)
         # u
         mu = mU[i, j]
-        AU = (-UXX(im, j)) * mu
-        CU = (-UXX(i, j)) * mu
-        BU = (1.0 - mu) + (UXX(im, j) + UXX(i, j) + UYY(i, jp) + UYY(i, j)) * mu
-        r1 = UYY(i, j); r2 = UYY(i, jp)
+        rAw = g.recip_rAw[i, j]
+        AU = (-UXX(im, j) + UXM(im, j)) * mu
+        CU = (-UXX(i, j) - UXM(i, j)) * mu
+        BU = (1.0 - mu) + (UXX(im, j) + UXX(i, j) + UYY(i, jp) + UYY(i, j) +
+                           UXM(im, j) - UXM(i, j) + UYM(i, jp) - UYM(i, j)) * mu
+        r1 = UYY(i, j) + UYM(i, j); r2 = UYY(i, jp) - UYM(i, jp)
         hM, hP = mU[i, jm], mU[i, jp]
-        BU = BU + mu * ((1.0 - hM) * UYY(i, j) + (1.0 - hP) * UYY(i, jp))
+        BU = BU + mu * ((1.0 - hM) * (UYY(i, j) + UYM(i, j)) + (1.0 - hP) * (UYY(i, jp) - UYM(i, jp)))
         r1 *= hM; r2 *= hP
         AU *= rAw; CU *= rAw
         BU = BU * rAw + mu * (bdf * w.massU[i, j] + 0.5 * (w.DWATN[i, j] * COSWAT + w.DWATN[im, j] * COSWAT) * w.areaW[i, j])
@@ -331,17 +387,19 @@ function lsr_system!(w::DynamicsWorkspace, uVel, vVel, g::DynamicsGrid, p::Dynam
         w.AU[i, j] = AU; w.BU[i, j] = BU; w.CU[i, j] = CU; w.uRt1[i, j] = r1 * rAw; w.uRt2[i, j] = r2 * rAw
         # v
         mv = mV[i, j]
-        AV = (-VYY(i, jm)) * mv
-        CV = (-VYY(i, j)) * mv
-        BV = (1.0 - mv) + (VXX(i, j) + VXX(ip, j) + VYY(i, j) + VYY(i, jm)) * mv
-        q1 = VXX(i, j); q2 = VXX(ip, j)
+        rAs = g.recip_rAs[i, j]
+        AV = (-VYY(i, jm) + VYM(i, jm)) * mv
+        CV = (-VYY(i, j) - VYM(i, j)) * mv
+        BV = (1.0 - mv) + (VXX(i, j) + VXX(ip, j) + VYY(i, j) + VYY(i, jm) -
+                           VXM(i, j) + VXM(ip, j) - VYM(i, j) + VYM(i, jm)) * mv
+        q1 = VXX(i, j) + VXM(i, j); q2 = VXX(ip, j) - VXM(ip, j)
         hM, hP = mV[im, j], mV[ip, j]
-        BV = BV + mv * ((1.0 - hM) * VXX(i, j) + (1.0 - hP) * VXX(ip, j))
+        BV = BV + mv * ((1.0 - hM) * (VXX(i, j) + VXM(i, j)) + (1.0 - hP) * (VXX(ip, j) - VXM(ip, j)))
         q1 *= hM; q2 *= hP
-        AV *= rAw; CV *= rAw
-        BV = BV * rAw + mv * (bdf * w.massV[i, j] + 0.5 * (w.DWATN[i, j] * COSWAT + w.DWATN[i, jm] * COSWAT) * w.areaS[i, j])
+        AV *= rAs; CV *= rAs
+        BV = BV * rAs + mv * (bdf * w.massV[i, j] + 0.5 * (w.DWATN[i, j] * COSWAT + w.DWATN[i, jm] * COSWAT) * w.areaS[i, j])
         BV == 0 && (BV = 1.0)
-        w.AV[i, j] = AV; w.BV[i, j] = BV; w.CV[i, j] = CV; w.vRt1[i, j] = q1 * rAw; w.vRt2[i, j] = q2 * rAw
+        w.AV[i, j] = AV; w.BV[i, j] = BV; w.CV[i, j] = CV; w.vRt1[i, j] = q1 * rAs; w.vRt2[i, j] = q2 * rAs
     end
     return w
 end
@@ -475,8 +533,8 @@ function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwi
         im, jm = wrap(i - 1, Nx), wrap(j - 1, Ny)
         fx = w.taux[i, j] * 0.5 * (AREA[i, j] + AREA[im, j])
         fy = w.tauy[i, j] * 0.5 * (AREA[i, j] + AREA[i, jm])
-        w.fx0[i, j] = fx - w.massU[i, j] * a.recip_dx * (w.phi[i, j] - w.phi[im, j])
-        w.fy0[i, j] = fy - w.massV[i, j] * a.recip_dy * (w.phi[i, j] - w.phi[i, jm])
+        w.fx0[i, j] = fx - w.massU[i, j] * a.recip_dxC[i, j] * (w.phi[i, j] - w.phi[im, j])
+        w.fy0[i, j] = fy - w.massV[i, j] * a.recip_dyC[i, j] * (w.phi[i, j] - w.phi[i, jm])
     end
     ice_strength!(w.press0, w.zMax, HEFF, AREA, g, p)
 
@@ -562,10 +620,10 @@ function ocean_stress!(fu, fv, uIce, vIce, uVel, vVel, AREA, w::DynamicsWorkspac
     Nx, Ny = size(fu)
     deg2rad = 2 * π / 360
     SINWAT = sin(p.water_turn * deg2rad); COSWAT = cos(p.water_turn * deg2rad)
-    sgn = copysign(abs(SINWAT), g.f)
     DW = w.DWATN
     @inbounds for j in 1:Ny, i in 1:Nx
         ip, jp, im, jm = wrap(i + 1, Nx), wrap(j + 1, Ny), wrap(i - 1, Nx), wrap(j - 1, Ny)
+        sgn = copysign(abs(SINWAT), g.fCori[i, j])
         fuIce = 0.5 * (DW[i, j] + DW[im, j]) * COSWAT * (uIce[i, j] - uVel[i, j]) -
                 sgn * 0.5 * (DW[i, j] * 0.5 * (vIce[i, j] - vVel[i, j] + vIce[i, jp] - vVel[i, jp]) +
                              DW[im, j] * 0.5 * (vIce[im, j] - vVel[im, j] + vIce[im, jp] - vVel[im, jp]))

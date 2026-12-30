@@ -1,16 +1,20 @@
 # ==============================================================================================================
 # compare_dyn.jl -- the MITgcm sea-ice port's dynamics (src/MITgcmSeaIce/dynamics.jl) against MITgcm checkpoint68u
-# itself, on run_reference.jl's `dyn` (dynamics only) and `full` (dynamics and thermodynamics) cases (stage 3).
+# itself, on run_reference.jl's `dyn` (dynamics only) and `full` (dynamics and thermodynamics) cases (stage 3), and
+# `sph` (`full` on a spherical polar grid, stage 4a).
 #
 #     julia tools/mitgcm_reference/compare_dyn.jl
 #
 # Login node, a minute or two, no packages. Needs output/mitgcm_reference/dyn/ and full/ with the every-step ocn.*
-# snapshots (run_reference.jl as of 2026-12-29, stage 3).
+# snapshots (run_reference.jl as of 2026-12-29, stage 3), and sph/ (2026-12-30).
 #
 # WHAT IT DOES. Reads the inputs MITgcm read and steps the same channel in Julia in seaice_model.F's order:
 #   dynamics_step! (wind, tilt from MITgcm's own ETAN, drag on MITgcm's own UVEL/VVEL; LSR on MITgcm's tile layout:
 #     tiles of 40 x 21 cells -- offline_exf_seaice's SIZE.h, 2 x 2 tiles -- with SEAICE_OLx = OLx - 2 = 1)
 #   -> advect_ice! -> reg_ridge (dyn) or reg_ridge + growth and the ocean top cell (full, as compare_thermo.jl)
+# On `sph` the port takes MITgcm's own grid arrays from the run folder (DXC.data, RAZ.data, ...: WRITE_GRID),
+# f = 2 Omega sin(YC) (rotationPeriod 86164 s) and the metric terms from tan(latitude) / rSphere (6370 km), the
+# latitudes rebuilt from YG as ini_spherical_polar_grid.F does.
 # and compares, every 6 hours over ocean cells, the snapshots SIuice SIvice SIheff SIarea SIhsnow (+ THETA, SItices
 # in full) after step n with snapshot n, and SIpress SIzeta SIeta SIdelta from step n + 1 with snapshot n (see
 # run_reference.jl, SNAPSHOT TIMING); and the LSR solves themselves -- iteration count and last change of each of
@@ -24,7 +28,7 @@
 # earlier or later somewhere, or round-off grew); FAIL otherwise. On anything but PASS it prints the 5 x 5 cells
 # around the first output's worst point.
 #
-# ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full)
+# ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full,sph)
 # ==============================================================================================================
 
 const HERE = @__DIR__
@@ -36,12 +40,13 @@ include(joinpath(HERE, "mds.jl"))
 using Printf
 
 const OUT = abspath(get(ENV, "OUT", joinpath(REPO, "output", "mitgcm_reference")))
-const CASES = filter(in(("dyn", "full")), String.(split(get(ENV, "CASES", "dyn,full"), ",")))
+const CASES = filter(in(("dyn", "full", "sph")), String.(split(get(ENV, "CASES", "dyn,full,sph"), ",")))
 
 # the reference set-up (run_reference.jl and offline_exf_seaice's SIZE.h): these must match it
 const DT, DZ, RHO0, RHO_FRESH, CP, S0 = 1200.0, 10.0, 1035.0, 1000.0, 3994.0, 34.0
 const DX = DY = 5.0e3
 const F0 = -1.3e-4
+const ROTATION_PERIOD, R_SPHERE = 86164.0, 6370.0e3          # the sph case (run_reference.jl, MITgcm defaults)
 const TILE, HALO = (40, 21), (1, 1)
 const TAU_RELAX = 2592000.0
 const T_ICE0 = 273.0
@@ -75,12 +80,37 @@ function neighbourhood(f, port, ref, I)
     end
 end
 
+# the case's grid: the Cartesian f-plane, or (sph) MITgcm's own spherical polar arrays from the run folder
+function case_grids(dir, name, mask)
+    if name != "sph"
+        adv = AdvectionGrid(mask, DX, DY)
+        return adv, DynamicsGrid(adv, F0; tile = TILE, halo = HALO)
+    end
+    G(n) = read_grid(dir, n)
+    adv = AdvectionGrid(mask, (dxC = G("DXC"), dyC = G("DYC"), dxG = G("DXG"), dyG = G("DYG"), rA = G("RAC")))
+    deg2rad = 2 * π / 360
+    omega = 2 * π / ROTATION_PERIOD
+    YC, YG = G("YC"), G("YG")
+    nx, ny = size(YG)
+    # ini_spherical_polar_grid.F: tanPhiAtU at the latitude halfway between a row's south and north edges,
+    # tanPhiAtV at the south edge (the top row's north edge is not in YG: take its centre)
+    latU = [j < ny ? 0.5 * (YG[i, j] + YG[i, j+1]) : YC[i, j] for i in 1:nx, j in 1:ny]
+    latV = [0.5 * (YG[i, j] + YG[mod1(i + 1, nx), j]) for i in 1:nx, j in 1:ny]
+    metrics = (dxF = G("DXF"), dyF = G("DYF"), dxV = G("DXV"), dyU = G("DYU"), rAz = G("RAZ"), rAw = G("RAW"),
+               rAs = G("RAS"))
+    g = DynamicsGrid(adv, metrics, 2 * omega .* sin.(YC .* deg2rad); tanPhiAtU = tan.(latU .* deg2rad),
+                     tanPhiAtV = tan.(latV .* deg2rad), rSphere = R_SPHERE, tile = TILE, halo = HALO)
+    @printf("  spherical grid from MITgcm's files: lat %.2f to %.2f, dx %.1f-%.1f km, dy %.1f-%.1f km, f %.3e to %.3e\n",
+            minimum(YG), maximum(YC), extrema(G("DXF")) ./ 1e3..., extrema(G("DYF")) ./ 1e3..., extrema(g.fCori)...)
+    return adv, g
+end
+
 function run_case(name)
     dir = joinpath(OUT, name)
     isdir(dir) || return println("\n$name: no $dir (run run_reference.jl first)")
     isempty(mds_iterations(dir, "ocn")) && return println("\n$name: no ocn.* snapshots (rerun run_reference.jl)")
     nsteps = round(Int, namelist_value(joinpath(dir, "data"), "nTimeSteps"))
-    thermo = name == "full"
+    thermo = name in ("full", "sph")
     println("\n══ $name: $nsteps steps of $(DT) s, LSR tiles $(TILE) halo $(HALO)$(thermo ? ", with thermodynamics" : "") ══")
 
     p = i156_parameters(; Δt = DT, Δz_surface = DZ, ρ₀ = RHO0, ρ_fresh = RHO_FRESH, c_ocean = CP)
@@ -88,8 +118,7 @@ function run_case(name)
     exf = ExfParameters(; ρ_fresh = RHO_FRESH)
     inp(n) = read_input(dir, n)
     mask = Float64.(inp("bathy.bin") .< 0)
-    adv = AdvectionGrid(mask, DX, DY)
-    g = DynamicsGrid(adv, F0; tile = TILE, halo = HALO)
+    adv, g = case_grids(dir, name, mask)
     w = DynamicsWorkspace(size(mask)...)
     Ta, qa = inp("tair.bin"), inp("qa.bin")
     sw, lw = inp("swdown.bin"), inp("lwdown.bin")

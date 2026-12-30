@@ -9,10 +9,14 @@
 #   1  thermodynamics (this file set): seaice_reg_ridge + seaice_growth + seaice_solve4temp, 7 categories, and EXF's
 #      Large & Yeager open-water bulk for the offline check. Scalar per-cell functions, GPU-ready.
 #   2  advection (advection.jl): SEAICEadvScheme 30 (DST3, no limiter), X then Y pass, for HEFF, AREA, HSNOW on a
-#      doubly periodic uniform C grid; checked by tools/mitgcm_reference/compare_adv.jl.
+#      doubly periodic C grid; checked by tools/mitgcm_reference/compare_adv.jl.
 #   3  dynamics (dynamics.jl): LSR with i156's rheology, tilt, drags and the ±0.40 m/s clip, MITgcm's tile layout
 #      as a parameter; checked by tools/mitgcm_reference/compare_dyn.jl.
-#   4  NumericalEarth coupling and nesting. Not yet written.
+#   4  NumericalEarth coupling and nesting (plan approved 2026-12-30):
+#      4a any orthogonal grid -- MITgcm's grid arrays and the spherical metric terms (AdvectionGrid(maskC, metrics),
+#         DynamicsGrid(adv, metrics, fCori; tanPhiAtU, tanPhiAtV)); checked on run_reference.jl's `sph` case.
+#      4b open boundaries (pkg/obcs's sea-ice treatment), 4c GPU kernels, 4d the NumericalEarth component, 4e a run.
+#         Not yet written.
 #
 # No dependencies: the module is plain Julia, so the offline check runs on the login node in seconds.
 

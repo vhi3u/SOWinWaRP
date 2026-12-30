@@ -41,6 +41,15 @@ function read_mds(dir, prefix, iter)
     return Dict(meta.fields[k] => A[:, :, k] for k in eachindex(meta.fields))
 end
 
+"""Read a grid array MITgcm wrote at the start of a run (WRITE_GRID: `DXC.data`/`.meta`, ... in the run folder)."""
+function read_grid(dir, name)
+    meta = read_meta(joinpath(dir, name * ".meta"))
+    T = meta.prec == "float64" ? Float64 : Float32
+    raw = Vector{T}(undef, meta.dims[1] * meta.dims[2])
+    read!(joinpath(dir, name * ".data"), raw)
+    return reshape(Float64.(ntoh.(raw)), meta.dims[1], meta.dims[2])
+end
+
 """Read an input field run_reference.jl wrote (big-endian Float64, NX×NY)."""
 function read_input(dir, name)
     raw = Vector{Float64}(undef, REF_NX * REF_NY)
