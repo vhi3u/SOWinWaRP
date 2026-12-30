@@ -12,11 +12,13 @@
 # WHAT IS BUILT. MITgcm's own ice-only test, verification/offline_exf_seaice (a zonally periodic channel, 5 km cells,
 # one 10 m ocean level whose temperature responds to the fluxes and relaxes to a prescribed SST, no ocean
 # dynamics), with two files replaced (tools/mitgcm_reference/code/):
-#   SEAICE_OPTIONS.h    B-SOSE's own, verbatim from sose.ucsd.edu/SO6/SETUP/FWD_BGC/code_bling/ (2022, the same
-#                       caveat as its namelists: not certified as i156). Against checkpoint68u's template it keeps LSR
-#                       with SEAICE_ZETA_SMOOTHREG and SEAICE_ALLOW_FREEDRIFT, and leaves out EVP, JFNK, Krylov, LSR
-#                       zebra/flex, grounding (SEAICE_ALLOW_BOTTOMDRAG) and SEAICE_ALLOW_CLIPVELS, so i156's
-#                       SEAICE_clipVelocities = .TRUE. does nothing in B-SOSE.
+#   SEAICE_OPTIONS.h    B-SOSE's own from sose.ucsd.edu/SO6/SETUP/FWD_BGC/code_bling/ (2022, the same caveat as its
+#                       namelists: not certified as i156), with ONE change: SEAICE_ALLOW_CLIPVELS defined. The file
+#                       leaves it out, but checkpoint68u refuses to run SEAICE_clipVelocities = .TRUE. without it
+#                       (first run, 2026-12-29), so i156's own build had it, and B-SOSE's ice u, v are clipped to
+#                       +-0.40 m/s. It also shows the 2022 file is not exactly i156's. Otherwise it keeps LSR with
+#                       SEAICE_ZETA_SMOOTHREG and SEAICE_ALLOW_FREEDRIFT, and leaves out EVP, JFNK, Krylov, LSR
+#                       zebra/flex and grounding (SEAICE_ALLOW_BOTTOMDRAG).
 #   DIAGNOSTICS_SIZE.h  room for 60 fields instead of 20.
 # The test's own code/ supplies SIZE.h, SEAICE_SIZE.h and packages.conf (exf, seaice, diagnostics; thsice is built but
 # not used). Compiler: gfortran with MITgcm's linux_amd64_gfortran options (big-endian I/O). If gfortran is not on
@@ -106,7 +108,16 @@ end
 function build(env)
     bdir = mkpath(joinpath(OUT, "build"))
     exe = joinpath(bdir, "mitgcmuv")
-    isfile(exe) && (@info "built already: $exe"; return exe)
+    code_dir = joinpath(HERE, "code")
+    newest = maximum(mtime(joinpath(code_dir, f)) for f in readdir(code_dir))
+    if isfile(exe) && mtime(exe) > newest
+        @info "built already: $exe"
+        return exe
+    end
+    isfile(exe) && @info "tools/mitgcm_reference/code changed since the last build: rebuilding"
+    for f in readdir(bdir)                                     # genmake2 must start from a clean folder
+        f == "build.log" || rm(joinpath(bdir, f); recursive = true, force = true)
+    end
     mods = join([joinpath(HERE, "code"), joinpath(ROOT, "verification", "offline_exf_seaice", "code")], " ")
     optfile = joinpath(ROOT, "tools", "build_options", "linux_amd64_gfortran")
     logf = joinpath(bdir, "build.log")
@@ -332,7 +343,7 @@ function run_case(name, exe, env)
                                        stdout = joinpath(dir, "output.txt"), stderr = joinpath(dir, "error.txt")))
     log = joinpath(dir, "output.txt")
     ended = isfile(log) && occursin("Execution ended Normally", read(log, String))
-    (ok && ended) || error("$name did not end normally: see $dir/output.txt and error.txt")
+    (ok && ended) || error("$name did not end normally: see $dir/STDERR.0000 (MITgcm's own error messages), output.txt and error.txt")
     @info "$name: ended normally in $(round(t; digits = 1)) s -> $dir"
 end
 

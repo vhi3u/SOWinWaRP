@@ -150,7 +150,10 @@ C--   When set limit the Ice-Loading to mass of 1/5 of Surface ocean grid-box
 #undef SEAICE_CAP_ICELOAD
 C--   When set use SEAICE_clipVelocties = .true., to clip U/VICE at 40cm/s,
 C     not recommended
-#undef SEAICE_ALLOW_CLIPVELS
+C     mitgcm-reference CHANGE from the FWD_BGC file: defined. checkpoint68u's SEAICE_CHECK stops a run that sets
+C     SEAICE_clipVelocities = .TRUE. without this flag, and i156 sets it, so i156's own build must have had it:
+C     uIce and vIce each clipped to +-0.40 m/s after every solve (seaice_dynsolver.F).
+#define SEAICE_ALLOW_CLIPVELS
 C--   When set cap the sublimation latent heat flux in solve4temp according
 C     to the available amount of ice+snow. Otherwise this term is treated
 C     like all of the others -- residuals heat and fw stocks are passed to
