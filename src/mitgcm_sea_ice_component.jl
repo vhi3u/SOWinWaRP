@@ -331,7 +331,9 @@ end
         J = j + j0
         Ta[i, J] = Tₐ[i, j, 1]; qa[i, J] = qₐ[i, j, 1]
         uw[i, J] = uₐ[i, j, 1]; vw[i, J] = vₐ[i, j, 1]
-        sw[i, J] = SW[i, j, 1]; lw[i, J] = LW[i, j, 1]
+        # NumericalEarth's exchanged radiation state is positive UP (PrescribedRadiation: "the exchanged radiation
+        # state uses positive-upward fluxes"), so downwelling is negative there; EXF's swdown, lwdown are positive down
+        sw[i, J] = -SW[i, j, 1]; lw[i, J] = -LW[i, j, 1]
         pr[i, J] = (Jr[i, j, 1] + Js[i, j, 1]) / ρw              # kg/m²/s of rain and snow -> m/s (EXF's precip)
     end
 end
@@ -439,6 +441,14 @@ function report_first_mitgcm_step(si, cm, Δt)
     (all(isfinite, Qnet[wet]) && all(isfinite, fu)) || error("the MITgcm ice's first fluxes are not finite")
     (180 < minimum(Ta[wet]) && maximum(Ta[wet]) < 330) || error("the air temperature the MITgcm ice reads is not in K")
     (0 <= minimum(qa[wet]) && maximum(qa[wet]) < 0.05) || error("the specific humidity the MITgcm ice reads is not kg/kg")
+    minimum(sw[wet]) >= 0 || error("the downwelling shortwave the MITgcm ice reads is negative: a sign error")
+    (50 < minimum(lw[wet]) && maximum(lw[wet]) < 600) || error("the downwelling longwave the MITgcm ice reads is not positive W/m²: a sign error")
+    # where the heat goes: open water (EXF alone) and ice-covered cells
+    ow, iced = wet .& (A .< 0.01), wet .& (A .>= 0.01)
+    m(x, k) = count(k) > 0 ? sum(x[k]) / count(k) : NaN
+    @info @sprintf("MITgcm ice, first step: mean Qnet over open water %.0f W/m² (%d cells), under ice %.0f W/m² (%d cells); mean SW %.0f, LW %.0f",
+                   m(Qnet, ow), count(ow), m(Qnet, iced), count(iced), m(sw, wet), m(lw, wet))
+    abs(m(Qnet, ow)) < 1500 || error("the open-water Qnet is not plausible: mean $(m(Qnet, ow)) W/m²")
     # open water: the stress must push the ocean with the wind
     open = wet .& (A .< 0.01) .& (abs.(uw) .> 3)
     if count(open) > 10
