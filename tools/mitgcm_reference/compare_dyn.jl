@@ -39,9 +39,14 @@
 #     SCORE mitgcm_fluxes <case> worst_rel=<x> field=<name> day=<d> PASS|CHECK|FAIL
 #   on sph, spherical_polar_metrics (MITgcm's grid formulas, from the face latitudes) against DXC.data ... RAZ.data
 #     SCORE mitgcm_grid sph worst_rel=<x> field=<name> PASS|CHECK|FAIL
-#   on obc, the same case inside a domain padded with land by a whole tile on every side (the nest pads its rows so
-#   B-SOSE's tiles divide it): every sweep count and the final state must equal the unpadded run's exactly
-#     SCORE mitgcm_pad obc pad=40x21 worst_abs=<x> field=<name> solves_differ=<n> PASS|FAIL
+#   on obc, the same case inside a domain padded with land by a whole tile (the nest pads its rows so B-SOSE's tiles
+#   divide it). Rows (pad 0x21) must change nothing, exactly: beyond the north boundary the unpadded domain wraps to
+#   the south coast, land either way. Columns (pad 40x0) are information only: the boundary cell's shear (e12 at its
+#   outer corners) reads the ice one cell beyond the boundary, which the unpadded domain wraps to the opposite
+#   boundary and the padded one makes land, so MITgcm's own answer changes (first run, 2026-12-30: 257 solves).
+#     SCORE mitgcm_pad obc pad=0x21 worst_abs=<x> field=<name> solves_differ=<n> PASS|FAIL
+#     SCORE mitgcm_pad obc pad=40x0 ... INFO(identical)|INFO(differs)
+#   The stress is printed taken apart (open-water faces alone, the worst face, EXF's part there) per 6-hour mean.
 #
 # ENV  OUT (default output/mitgcm_reference), CASES (default dyn,full,sph,obc)
 # ==============================================================================================================
@@ -193,6 +198,10 @@ function run_case(name)
     flux_port = (oceQnet = () -> .-out.Qnet, oceQsw = () -> .-out.Qsw, oceFWflx = () -> .-out.EmPmR,
                  oceSflux = () -> .-out.saltFlux, oceTAUX = () -> out.fu, oceTAUY = () -> out.fv)
     means = Dict(String(f) => zeros(size(AREA)) for f in keys(flux_port))
+    # the stress, taken apart: EXF's open-ocean part alone (6-hour means), and per record the worst face
+    exf_u, exf_v, exf_w = zeros(size(AREA)), zeros(size(AREA)), (zeros(size(AREA)), zeros(size(AREA)))
+    exf_mean = Dict("oceTAUX" => zeros(size(AREA)), "oceTAUY" => zeros(size(AREA)))
+    tau_rows = Tuple{Float64, String, Float64, Float64, Tuple{Int, Int}, NTuple{5, Float64}}[]
     fworst = Dict{String, Tuple{Float64, Float64}}()
     ocean = findall(>(0), mask)
     nx = size(mask, 1)
@@ -211,7 +220,7 @@ function run_case(name)
 
     worst = Dict{String, Tuple{Float64, Float64}}()
     daily = Dict{Int, Dict{String, Float64}}()
-    first_out = nothing; dyn_first = nothing
+    first_out = nothing; dyn_first = nothing; first_uv = nothing
     for n in 1:nsteps
         o = read_mds(dir, "ocn", n - 1)
         # one step in seaice_model.F's order (src/MITgcmSeaIce/coupling.jl): EXF stress, dynamics + ocean stress,
@@ -220,6 +229,11 @@ function run_case(name)
                    vwind = vw, swdown = sw, lwdown = lw, precip = pr, runoff = 0.0)
         passes = seaice_step!(ice, forcing, out, g, p, pd, exf; bufs, boundary = bice, thermodynamics = thermo)
         push!(all_passes, passes)
+        if thermo
+            exf_ocean_stress!(exf_u, exf_v, forcing.θ, Ta, qa, bufs.urel, bufs.vrel, sw, lw, g.adv, exf; work = exf_w)
+            exf_mean["oceTAUX"] .+= exf_u; exf_mean["oceTAUY"] .+= exf_v
+        end
+        n == 1 && (first_uv = (copy(uIce), copy(vIce)))
         # the 4 solves against the log, on the steps MITgcm logged
         if logged(n) && k + 4 <= nref
             mine = ref_solves[k+1:k+4]
@@ -275,9 +289,18 @@ function run_case(name)
                 err = maximum(abs(Pm[I] - R[I]) for I in ocean)
                 rel = scale > 0 ? err / scale : err
                 (!haskey(fworst, f) || rel > fworst[f][1]) && (fworst[f] = (rel, day))
+                if haskey(exf_mean, f)
+                    # faces with no ice on either side now (EXF alone) vs all; the worst face and what is around it
+                    E = exf_mean[f] ./ DIAG_EVERY
+                    nb(I) = f == "oceTAUX" ? CartesianIndex(mod1(I[1] - 1, nx), I[2]) : CartesianIndex(I[1], mod1(I[2] - 1, size(mask, 2)))
+                    openf = [I for I in ocean if AREA[I] == 0 && AREA[nb(I)] == 0]
+                    rel_open = isempty(openf) ? NaN : maximum(abs(Pm[I] - R[I]) for I in openf) / scale
+                    Iw = ocean[argmax([abs(Pm[I] - R[I]) for I in ocean])]
+                    push!(tau_rows, (day, f, rel, rel_open, Tuple(Iw), (Pm[Iw], R[Iw], E[Iw], AREA[Iw], AREA[nb(Iw)])))
+                end
             end
         end
-        foreach(A -> fill!(A, 0), values(means))
+        foreach(A -> fill!(A, 0), values(means)); foreach(A -> fill!(A, 0), values(exf_mean))
         isfile(joinpath(dir, string("state.", lpad(n, 10, '0'), ".data"))) || continue
 
         port = Dict{String, Matrix{Float64}}("SIuice" => uIce, "SIvice" => vIce, "SIheff" => HEFF, "SIarea" => AREA,
@@ -343,11 +366,23 @@ function run_case(name)
             foreach(f -> @printf("    %-9s %9.2e  (day %.2f)\n", f, fworst[f]...), sort(collect(keys(fworst))))
             ff = argmax(f -> fworst[f][1], collect(keys(fworst)))
             fv, fd = fworst[ff]
+            if !isempty(tau_rows)
+                println("\n  the stress taken apart, per 6-hour mean (first 4, then every 5 days, then the worst):")
+                println("    day      field     rel(all)  rel(open)  worst face   port       MITgcm     EXF-only   AREA(i)  AREA(i-1|j-1)")
+                pick = unique(vcat(1:min(8, length(tau_rows)),
+                                   [k for k in eachindex(tau_rows) if isapprox(rem(tau_rows[k][1], 5), 0; atol = 1e-9)],
+                                   [argmax(k -> tau_rows[k][3], eachindex(tau_rows))]))
+                for k in pick
+                    d, f, r, ro, (i, j), (pv, rv, ev, a1, a2) = tau_rows[k]
+                    @printf("    %6.2f  %-8s  %8.2e  %8.2e  (%3d,%3d)  %10.3e %10.3e %10.3e  %7.4f  %7.4f\n",
+                            d, f, r, ro, i, j, pv, rv, ev, a1, a2)
+                end
+            end
             @printf("SCORE mitgcm_fluxes %s worst_rel=%.2e field=%s day=%.2f %s\n", name, fv, ff, fd,
                     fv < 1e-9 ? "PASS" : fv < 1e-4 ? "CHECK" : "FAIL")
         end
     end
-    return (; passes = all_passes, HEFF, AREA, HSNOW, uIce, vIce, θ, nsteps)
+    return (; passes = all_passes, HEFF, AREA, HSNOW, uIce, vIce, θ, nsteps, first_uv)
 end
 
 # ── stage 4d: MITgcm's grid arrays from face latitudes (spherical_polar_metrics) against the sph case's files ──────
@@ -380,7 +415,7 @@ end
 # The nest pads its rows with land so that B-SOSE's 45 x 45 tiles divide the port's arrays. Here the obc case is
 # padded by a whole tile (40 x 21 cells) on every side, so its own tiles are unchanged and only cells beyond the
 # open boundaries (or the south wall) are added: every solve's sweep count and the final state must be identical.
-function padding_check(ref; name = "obc", pad = TILE)
+function padding_check(ref; name = "obc", pad = TILE, required = true)
     dir = joinpath(OUT, name)
     px, py = pad
     println("\n══ $name inside a domain padded with land by $px x $py cells on each side ($(REF_NX + 2px) x $(REF_NY + 2py), tiles $(TILE)) ══")
@@ -417,6 +452,17 @@ function padding_check(ref; name = "obc", pad = TILE)
         end
         θ = ifelse.(mask .> 0, θ .+ DT .* ((.-out.Qnet) ./ (RHO0 * CP * DZ) .- (1 .- AREA) .* (θ .- sst) ./ TAU_RELAX), θ)
         apply_boundary_theta!(θ, θb, mask, ob)
+        if n == 1
+            # where the velocities differ after the first step: columns and rows of the window, largest first
+            for (c, P, R) in (("uIce", ice.uIce, ref.first_uv[1]), ("vIce", ice.vIce, ref.first_uv[2]))
+                D = abs.(P[px+1:px+REF_NX, py+1:py+REF_NY] .- R)
+                maximum(D) == 0 && (@printf("    step 1 %s: identical\n", c); continue)
+                col = vec(maximum(D; dims = 2)); row = vec(maximum(D; dims = 1))
+                cols = sortperm(col; rev = true)[1:4]; rows = sortperm(row; rev = true)[1:4]
+                @printf("    step 1 %s differs, max %.2e; largest in columns %s (OBs at %d and %d), rows %s (OB at %d)\n",
+                        c, maximum(D), string(cols), OBC.west, OBC.east, string(rows), OBC.north)
+            end
+        end
     end
     win = (px+1:px+REF_NX, py+1:py+REF_NY)
     worst = (0.0, "")
@@ -429,15 +475,22 @@ function padding_check(ref; name = "obc", pad = TILE)
     outside = maximum(abs, ice.HEFF) == maximum(abs, ice.HEFF[win...]) ? "none" : "SOME"
     @printf("    solve sweep counts that differ: %d%s; ice beyond the window: %s\n", ndiff,
             first_diff === nothing ? "" : " (first at step $first_diff)", outside)
+    exact = worst[1] == 0 && ndiff == 0
     @printf("SCORE mitgcm_pad %s pad=%dx%d worst_abs=%.2e field=%s solves_differ=%d %s\n", name, px, py, worst...,
-            ndiff, (worst[1] == 0 && ndiff == 0) ? "PASS" : "FAIL")
+            ndiff, required ? (exact ? "PASS" : "FAIL") : (exact ? "INFO(identical)" : "INFO(differs)"))
 end
 
 function run_all()
     "sph" in CASES && grid_check("sph")
     for name in CASES
         r = run_case(name)
-        (name == "obc" && r !== nothing) && padding_check(r)
+        if name == "obc" && r !== nothing
+            # rows: beyond the north boundary the unpadded domain wraps to the south coast (land), so land padding
+            # must change nothing. columns: beyond the west/east boundaries it wraps to the opposite boundary's ice,
+            # which the boundary cell's shear (e12 at its outer corners) reads; land there is a different answer.
+            padding_check(r; pad = (0, TILE[2]))
+            padding_check(r; pad = (TILE[1], 0), required = false)
+        end
     end
 end
 
