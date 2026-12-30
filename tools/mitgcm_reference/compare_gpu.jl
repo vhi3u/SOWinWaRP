@@ -19,12 +19,13 @@
 #
 # PART B, the cost. A grid the size of our 90-150E, 70-45S nest on B-SOSE's grid (360 x 315 here so that B-SOSE's
 # 45 x 45 tiles divide it: 8 x 7 = 56 tiles, halo 1), a wavy coast in the south, open west/east/north sides,
-# ice thinning northward, a 6 m/s easterly with eddies, a 0.05 m/s current. 24 steps of 1200 s on the GPU and 6
-# on the CPU (one thread). Prints the time per step of the dynamics, the advection and the thermodynamics, the
-# LSR sweeps per step and the time per sweep.
-#   SCORE mitgcm_gpu_cost nest gpu_ms_per_step=<t> cpu_ms_per_step=<t> sweeps_per_step=<n> gpu_us_per_sweep=<t>
-# Read it against the ocean's own step (about 90 ms on a V100 for the static-grid nest): if the sea ice costs far
-# more, the fallback is to run only the LSR on the host (identical answers, about 20 arrays copied each way).
+# ice thinning northward, a 6 m/s easterly with eddies, a 0.05 m/s current. 3 days of 1200 s steps on the GPU,
+# timed over the last day (the first spins the ice up from rest, with hundreds of sweeps a step), for the LSR with
+# one work item per tile (lsr = :serial, 45 x 45: the first 4c kernel, 12.7 ms a sweep on 2026-12-30), a work
+# group per tile (lsr = :group, the default, 45 x 45) and the same on 15 x 15 tiles (504 tiles: a fallback that
+# leaves B-SOSE's layout). The two kernels do the same arithmetic, so on 45 x 45 they must agree exactly.
+#   SCORE mitgcm_gpu_cost nest lsr=<k> tile=<t> ms_per_step=<t> sweeps_per_step=<n> us_per_sweep=<t>
+# Read it against the ocean: about 180 ms of ocean steps per 1200 s of model time (2 years in 2.8 h).
 #
 # ENV  OUT (default output/mitgcm_reference), PARTS (default A,B)
 # ==============================================================================================================
@@ -138,15 +139,16 @@ function part_a()
 end
 
 # ── PART B ────────────────────────────────────────────────────────────────────────────────────────────────────
-const NEST_SIZE, NEST_TILE, NEST_DX = (360, 315), (45, 45), 9.3e3
+const NEST_SIZE, NEST_DX = (360, 315), 9.3e3
+const NEST_DAYS = 3
 
-function setup_nest(A)
+function setup_nest(A, tile)
     Nx, Ny = NEST_SIZE
     coast(i) = 12 + 8 * sin(2π * 3 * i / Nx) + 4 * sin(2π * 7 * i / Nx)
     mask = [j > coast(i) ? 1.0 : 0.0 for i in 1:Nx, j in 1:Ny]
     ob = OpenBoundaries(west = 1, east = Nx, north = Ny)
     adv = AdvectionGrid(mask, NEST_DX, NEST_DX; ob)
-    g = DynamicsGrid(adv, -1.3e-4; tile = NEST_TILE, halo = (1, 1))
+    g = DynamicsGrid(adv, -1.3e-4; tile, halo = (1, 1))
     p = i156_parameters(; Δt = DT, Δz_surface = DZ, ρ₀ = RHO0, ρ_fresh = RHO_FRESH, c_ocean = CP)
     N = length(p.pdf)
     heff = [mask[i, j] * max(0.0, 1.6 * (1 - j / 250)) for i in 1:Nx, j in 1:Ny]
@@ -168,13 +170,16 @@ function setup_nest(A)
             exf = ExfParameters(; ρ_fresh = RHO_FRESH))
 end
 
-function time_nest(A, nsteps)
-    s = setup_nest(A)
-    tdyn = tadv = tthm = 0.0; sweeps = 0
+# NEST_DAYS of steps on the GPU; the times and sweeps of the LAST day (the first day spins the ice up from rest)
+function time_nest(lsr, tile)
+    s = setup_nest(CuArray, tile)
+    nsteps = round(Int, NEST_DAYS * 86400 / DT)
+    lastday = nsteps - round(Int, 86400 / DT)
+    tdyn = tadv = tthm = 0.0; sweeps = 0; nlast = 0; twall = 0.0
     for n in 0:nsteps                                    # step 0 compiles, and is not counted
         t0 = time_ns()
         passes = dynamics_step!(s.uIce, s.vIce, s.w, s.HEFF, s.AREA, s.HSNOW, s.uw, s.vw, s.eta, s.uVel, s.vVel,
-                                s.g, s.pd; buf = s.buf, boundary = s.bice)
+                                s.g, s.pd; buf = s.buf, boundary = s.bice, lsr)
         devsync(s.HEFF); t1 = time_ns()
         advect_ice!(s.HEFF, s.AREA, s.HSNOW, s.uIce, s.vIce, s.adv, DT; work = s.work)
         devsync(s.HEFF); t2 = time_ns()
@@ -183,28 +188,39 @@ function time_nest(A, nsteps)
         apply_boundary_ice!(s.HEFF, s.AREA, s.HSNOW, s.adv, s.bice)
         devsync(s.HEFF); t3 = time_ns()
         n == 0 && continue
+        twall += (t3 - t0) / 1e9
+        n > lastday || continue
+        nlast += 1
         tdyn += (t1 - t0) / 1e6; tadv += (t2 - t1) / 1e6; tthm += (t3 - t2) / 1e6
         sweeps += sum(round(Int, max(q[1], q[3])) for q in passes)   # u and v sweep together until both stop
     end
-    hmax = maximum(Array(s.HEFF)); umax = maximum(abs, Array(s.uIce))
-    return (dyn = tdyn / nsteps, adv = tadv / nsteps, thm = tthm / nsteps, sweeps = sweeps / nsteps, hmax, umax)
+    return (; dyn = tdyn / nlast, adv = tadv / nlast, thm = tthm / nlast, sweeps = sweeps / nlast, twall,
+            u = Array(s.uIce), h = Array(s.HEFF))
 end
 
 function part_b()
     Nx, Ny = NEST_SIZE
-    nt = (Nx ÷ NEST_TILE[1]) * (Ny ÷ NEST_TILE[2])
-    println("\n══ PART B: the cost on a $(Nx) x $(Ny) nest grid, $(NEST_TILE) tiles ($nt), halo 1 ══")
-    rg = time_nest(CuArray, 24)
-    rc = time_nest(Array, 6)
-    for (lbl, r) in (("GPU (24 steps)", rg), ("CPU (6 steps) ", rc))
-        @printf("  %s  dynamics %8.1f ms  advection %6.1f ms  thermodynamics %6.1f ms  per step; %6.0f LSR sweeps/step; max heff %.2f m, max |u| %.3f m/s\n",
-                lbl, r.dyn, r.adv, r.thm, r.sweeps, r.hmax, r.umax)
+    println("\n══ PART B: the cost on a $(Nx) x $(Ny) nest grid, $(NEST_DAYS) days of $(DT) s steps on the GPU ══")
+    println("  times and sweeps over the last day (the first spins the ice up from rest)")
+    runs = [("one work item per tile", :serial, (45, 45)), ("work group per tile", :group, (45, 45)),
+            ("work group per tile", :group, (15, 15))]
+    res = Dict{Tuple{Symbol, Tuple{Int, Int}}, Any}()
+    for (lbl, lsr, tile) in runs
+        nt = (Nx ÷ tile[1]) * (Ny ÷ tile[2])
+        r = time_nest(lsr, tile)
+        res[(lsr, tile)] = r
+        @printf("  %-24s %2d x %2d (%3d tiles): dynamics %8.1f ms  advection %5.1f  thermodynamics %5.1f  per step; %5.1f sweeps/step, %8.1f us/sweep; %d days in %.0f s\n",
+                lbl, tile..., nt, r.dyn, r.adv, r.thm, r.sweeps, 1e3 * r.dyn / max(r.sweeps, 1), NEST_DAYS, r.twall)
+        flush(stdout)
     end
-    tot(r) = r.dyn + r.adv + r.thm
-    us_sweep = 1e3 * rg.dyn / max(rg.sweeps, 1)
-    @printf("  GPU: %.1f us per LSR sweep (u and v), %.0f%% of the step in the dynamics\n", us_sweep, 100 * rg.dyn / tot(rg))
-    @printf("SCORE mitgcm_gpu_cost nest gpu_ms_per_step=%.1f cpu_ms_per_step=%.1f sweeps_per_step=%.0f gpu_us_per_sweep=%.1f\n",
-            tot(rg), tot(rc), rg.sweeps, us_sweep)
+    a, b = res[(:serial, (45, 45))], res[(:group, (45, 45))]
+    du = maximum(abs, a.u .- b.u) / maximum(abs, a.u); dh = maximum(abs, a.h .- b.h) / maximum(abs, a.h)
+    @printf("  the two kernels on 45 x 45 after %d days: relative difference uice %.1e, heff %.1e (same arithmetic: expect 0)\n",
+            NEST_DAYS, du, dh)
+    for ((lsr, tile), r) in sort(collect(res); by = x -> (x[1][1], -x[1][2][1]))
+        @printf("SCORE mitgcm_gpu_cost nest lsr=%s tile=%dx%d ms_per_step=%.1f sweeps_per_step=%.1f us_per_sweep=%.1f\n",
+                lsr, tile..., r.dyn + r.adv + r.thm, r.sweeps, 1e3 * r.dyn / max(r.sweeps, 1))
+    end
 end
 
 "A" in PARTS && part_a()

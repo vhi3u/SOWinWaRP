@@ -632,18 +632,178 @@ function tridiag_v!(new, old, w::DynamicsWorkspace, wfa, g::DynamicsGrid, buf)
     return new
 end
 
+# ── the line relaxation, one work GROUP per tile (the default) ────────────────────────────────────────────────────
+# The same arithmetic as tridiag_u!/v! above, organised for a GPU. Per tile and component, a group of LSR_GROUP
+# work items keeps the tile (with its halo) in on-chip memory; for each line in order, the right-hand side of every
+# point is computed in parallel, then one work item runs the tridiagonal recurrences in on-chip memory, then the
+# relaxed line is written back in parallel. The elimination factors (bet, and C/bet) depend only on the
+# coefficients, which do not change during a Picard pass's sweeps: `lsr_factors!` computes them once per pass, in
+# MITgcm's order, so they are the very numbers tridiag_u!/v! recompute every sweep. u and v run in one launch.
+#
+# Indexing for both components: a POSITION p runs along a line (u: i, v: j), a LINE q across (u: j, v: i); np, op
+# are the tile's points and halo along a line, nq, oq across. Local arrays are indexed p + op + 1, q + oq + 1.
+const LSR_GROUP = 64
+
+@inline _lsr_dims(comp, tx, ty, ox, oy) = comp == 1 ? (tx, ox, ty, oy) : (ty, oy, tx, ox)
+@inline _lsr_cell(comp, p, q, I0, J0, Nx, Ny) =
+    comp == 1 ? (wrap(I0 + p, Nx), wrap(J0 + q, Ny)) : (wrap(I0 + q, Nx), wrap(J0 + p, Ny))
+@inline function _lsr_tile(t, ntx, tx, ty)
+    ti, tj = (t - 1) % ntx + 1, (t - 1) ÷ ntx + 1
+    return (ti - 1) * tx, (tj - 1) * ty
+end
+
+# per tile, line and component: bet and C/bet along the line (SEAICE_LSR_TRIDIAGU/V's forward elimination)
+@kernel function _lsr_factors!(FbetU, FcuuU, FbetV, FcuuV, w, Nx, Ny, tx, ty, ox, oy, ntx)
+    t, k, comp = @index(Global, NTuple)
+    np, op, nq, oq = _lsr_dims(comp, tx, ty, ox, oy)
+    @inbounds if k <= nq + 2oq
+        I0, J0 = _lsr_tile(t, ntx, tx, ty)
+        A, B, C = comp == 1 ? (w.AU, w.BU, w.CU) : (w.AV, w.BV, w.CV)
+        Fbet, Fcuu = comp == 1 ? (FbetU, FcuuU) : (FbetV, FcuuV)
+        q = k - oq; lq = k + 1
+        gi, gj = _lsr_cell(comp, 1 - op, q, I0, J0, Nx, Ny)
+        Fbet[t, 2, lq] = B[gi, gj]
+        Fcuu[t, 2, lq] = C[gi, gj] / B[gi, gj]
+        for p in 2-op:np+op
+            lp = p + op + 1
+            gi, gj = _lsr_cell(comp, p, q, I0, J0, Nx, Ny)
+            bet = B[gi, gj] - A[gi, gj] * Fcuu[t, lp - 1, lq]
+            Fbet[t, lp, lq] = bet
+            Fcuu[t, lp, lq] = C[gi, gj] / bet
+        end
+    end
+end
+
+@kernel function _lsr_sweep!(uNew, vNew, w, buf, mU, mV, wfaU, wfaV, Nx, Ny, tx, ty, ox, oy, ntx, nt, c0, kmax,
+                             ::Val{NL}) where {NL}
+    g = @index(Group, Linear)
+    li = @index(Local, Linear)
+    L = @localmem Float64 (NL, NL)
+    R = @localmem Float64 (NL,)
+    Aa = @localmem Float64 (NL,)
+    Bt = @localmem Float64 (NL,)
+    Cc = @localmem Float64 (NL,)
+    @inbounds begin
+        # the tile and its halo, from the start-of-sweep field
+        comp = (g - 1) ÷ nt + c0; t = (g - 1) % nt + 1
+        np, op, nq, oq = _lsr_dims(comp, tx, ty, ox, oy)
+        I0, J0 = _lsr_tile(t, ntx, tx, ty)
+        old = comp == 1 ? w.uTmp : w.vTmp
+        Pn2 = np + 2op + 2
+        for m in li:LSR_GROUP:Pn2 * (nq + 2oq + 2)
+            lp = (m - 1) % Pn2 + 1; lq = (m - 1) ÷ Pn2 + 1
+            gi, gj = _lsr_cell(comp, lp - op - 1, lq - oq - 1, I0, J0, Nx, Ny)
+            L[lp, lq] = old[gi, gj]
+        end
+        @synchronize
+        for k in 1:kmax
+            # every point's right-hand side, and its factors, in parallel
+            comp = (g - 1) ÷ nt + c0; t = (g - 1) % nt + 1
+            np, op, nq, oq = _lsr_dims(comp, tx, ty, ox, oy)
+            if k <= nq + 2oq
+                I0, J0 = _lsr_tile(t, ntx, tx, ty)
+                A, C, rhs, R1, R2, M = comp == 1 ? (w.AU, w.CU, w.rhsU, w.uRt1, w.uRt2, mU) :
+                                                   (w.AV, w.CV, w.rhsV, w.vRt1, w.vRt2, mV)
+                Fbet, Fcuu = comp == 1 ? (buf.FbetU, buf.FcuuU) : (buf.FbetV, buf.FcuuV)
+                q = k - oq; lq = k + 1
+                for m in li:LSR_GROUP:np + 2op
+                    p = m - op; lp = m + 1
+                    gi, gj = _lsr_cell(comp, p, q, I0, J0, Nx, Ny)
+                    AA3 = 0.0
+                    p == 1 - op && (AA3 = AA3 - A[gi, gj] * L[lp - 1, lq])
+                    p == np + op && (AA3 = AA3 - C[gi, gj] * L[lp + 1, lq])
+                    r = rhs[gi, gj] + AA3 + R1[gi, gj] * L[lp, lq - 1] + R2[gi, gj] * L[lp, lq + 1]
+                    R[lp] = r * M[gi, gj]
+                    Aa[lp] = A[gi, gj]; Bt[lp] = Fbet[t, lp, lq]; Cc[lp] = Fcuu[t, lp, lq]
+                end
+            end
+            @synchronize
+            # the recurrences, one work item
+            comp = (g - 1) ÷ nt + c0
+            np, op, nq, oq = _lsr_dims(comp, tx, ty, ox, oy)
+            if li == 1 && k <= nq + 2oq
+                Pn = np + 2op
+                R[2] = R[2] / Bt[2]
+                for lp in 3:Pn+1
+                    R[lp] = (R[lp] - Aa[lp] * R[lp - 1]) / Bt[lp]
+                end
+                for lp in Pn:-1:2
+                    R[lp] = R[lp] - Cc[lp] * R[lp + 1]
+                end
+            end
+            @synchronize
+            # the relaxed line back into the tile, in parallel
+            comp = (g - 1) ÷ nt + c0; t = (g - 1) % nt + 1
+            np, op, nq, oq = _lsr_dims(comp, tx, ty, ox, oy)
+            if k <= nq + 2oq
+                I0, J0 = _lsr_tile(t, ntx, tx, ty)
+                old = comp == 1 ? w.uTmp : w.vTmp
+                wfa = comp == 1 ? wfaU : wfaV
+                q = k - oq; lq = k + 1
+                for m in li:LSR_GROUP:np + 2op
+                    lp = m + 1
+                    gi, gj = _lsr_cell(comp, m - op, q, I0, J0, Nx, Ny)
+                    o = old[gi, gj]
+                    L[lp, lq] = o + wfa * (R[lp] - o)
+                end
+            end
+            @synchronize
+        end
+        # the tile's interior into the new field
+        comp = (g - 1) ÷ nt + c0; t = (g - 1) % nt + 1
+        np, op, nq, oq = _lsr_dims(comp, tx, ty, ox, oy)
+        I0, J0 = _lsr_tile(t, ntx, tx, ty)
+        new = comp == 1 ? uNew : vNew
+        for m in li:LSR_GROUP:np * nq
+            p = (m - 1) % np + 1; q = (m - 1) ÷ np + 1
+            gi, gj = _lsr_cell(comp, p, q, I0, J0, Nx, Ny)
+            new[gi, gj] = L[p + op + 1, q + oq + 1]
+        end
+    end
+end
+
+lsr_local_size(g::DynamicsGrid) = max(g.tile[1] + 2g.halo[1] + 2, g.tile[2] + 2g.halo[2] + 2)
+
+function lsr_factors!(buf, w::DynamicsWorkspace, g::DynamicsGrid)
+    (tx, ty), (ox, oy) = g.tile, g.halo
+    Nx, Ny = size(g.adv.maskC)
+    ntx, nty = ntiles(g)
+    kmax = max(tx + 2ox, ty + 2oy)
+    launch!(_lsr_factors!, w.AU, (ntx * nty, kmax, 2), buf.FbetU, buf.FcuuU, buf.FbetV, buf.FcuuV, w, Nx, Ny,
+            tx, ty, ox, oy, ntx)
+    return buf
+end
+
+# one sweep of the u lines (doU) and the v lines (doV) on every tile: uIce, vIce from w.uTmp, w.vTmp
+function lsr_sweep!(uIce, vIce, w::DynamicsWorkspace, wfaU, wfaV, doU, doV, g::DynamicsGrid, buf)
+    (tx, ty), (ox, oy) = g.tile, g.halo
+    Nx, Ny = size(uIce)
+    ntx, nty = ntiles(g)
+    nt = ntx * nty
+    ncomp = doU + doV
+    ncomp == 0 && return nothing
+    c0 = doU ? 1 : 2
+    kmax = max(doU ? ty + 2oy : 0, doV ? tx + 2ox : 0)
+    kernel! = _lsr_sweep!(get_backend(uIce), (LSR_GROUP, 1))
+    kernel!(uIce, vIce, w, buf, g.adv.maskW, g.adv.maskS, wfaU, wfaV, Nx, Ny, tx, ty, ox, oy, ntx, nt, c0, kmax,
+            Val(lsr_local_size(g)); ndrange = (LSR_GROUP, nt * ncomp))
+    return nothing
+end
+
 """
     lsr_buffers(g::DynamicsGrid)
 
-The LSR's per-tile scratch, on the grid's device: each tile's working copy with its halo, and the sweep's
-right-hand side and coefficients. Make it once and pass it to `dynamics_step!` as `buf`.
+The LSR's per-tile scratch, on the grid's device: the one-work-item kernels' working copy (L, R, C) and the
+elimination factors of the work-group kernel (FbetU, FcuuU, FbetV, FcuuV). Make it once and pass it to
+`dynamics_step!` as `buf`.
 """
 function lsr_buffers(g::DynamicsGrid)
     tx, ty = g.tile; ox, oy = g.halo
     nt = prod(ntiles(g))
-    n = max(tx + 2ox + 2, ty + 2oy + 2)
+    n = lsr_local_size(g)
     z(dims...) = fill!(similar(g.adv.maskC, dims...), 0)
-    return (L = z(nt, tx + 2ox + 2, ty + 2oy + 2), R = z(nt, n), C = z(nt, n))
+    return (L = z(nt, tx + 2ox + 2, ty + 2oy + 2), R = z(nt, n), C = z(nt, n),
+            FbetU = z(nt, n, n), FcuuU = z(nt, n, n), FbetV = z(nt, n, n), FcuuV = z(nt, n, n))
 end
 
 # ── one step (seaice_dynsolver.F) ─────────────────────────────────────────────────────────────────────────────────
@@ -695,10 +855,13 @@ start of the step, the EXF wind at cell centres, the sea surface height `etaN` a
 (`uVel`, `vVel`, faces) as the ocean has them at the start of the step. Returns, per Picard pass, MITgcm's log
 line numbers: `(iters_u, dU, iters_v, dV)` (SEAICE_LSR's ICOUNT1, S1, ICOUNT2, S2). Velocities are clipped to
 ±p.clip at the end; the last pass's viscosities, pressure and drag stay in `w`. Every array (and `g`, `w`, `buf`,
-`boundary`) on one device; pass `buf = lsr_buffers(g)` made once, or it is allocated per call.
+`boundary`) on one device; pass `buf = lsr_buffers(g)` made once, or it is allocated per call. `lsr = :group`
+(default) runs the line relaxation with a work group per tile (the GPU kernel), `:serial` with one work item per
+tile (tridiag_u!/v!); the two do the same arithmetic.
 """
 function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwind, vwind, etaN, uVel, vVel,
-                        g::DynamicsGrid, p::DynamicsParameters; buf = lsr_buffers(g), boundary = nothing)
+                        g::DynamicsGrid, p::DynamicsParameters; buf = lsr_buffers(g), boundary = nothing,
+                        lsr = :group)
     a = g.adv; mU = a.maskW; mV = a.maskS
     nd = size(uIce)
     # forcing: air stress, ice mass, tilt (seaice_dynsolver.F)
@@ -727,14 +890,19 @@ function dynamics_step!(uIce, vIce, w::DynamicsWorkspace, HEFF, AREA, HSNOW, uwi
         viscosities!(w, g, p)
         ocean_drag!(w.DWATN, w.uC, w.vC, uVel, vVel, g, p)
         lsr_system!(w, uIce, vIce, uVel, vVel, g, p)
+        lsr === :group && lsr_factors!(buf, w, g)
 
         doU = doV = true
         ICOUNT1 = ICOUNT2 = p.linear_iters
         for m in 1:p.linear_iters
             (doU || doV) || break
             copyto!(w.uTmp, uIce); copyto!(w.vTmp, vIce)
-            doU && tridiag_u!(uIce, w.uTmp, w, WFAU, g, buf)
-            doV && tridiag_v!(vIce, w.vTmp, w, WFAV, g, buf)
+            if lsr === :group
+                lsr_sweep!(uIce, vIce, w, WFAU, WFAV, doU, doV, g, buf)
+            else
+                doU && tridiag_u!(uIce, w.uTmp, w, WFAU, g, buf)
+                doV && tridiag_v!(vIce, w.vTmp, w, WFAV, g, buf)
+            end
             if doU && m % p.ncheck == 0
                 S1 = Float64(max_masked_change(w.chk, uIce, w.uTmp, mU))
                 (m > 1 && S1 > S1A) && (WFAU = 0.0)
