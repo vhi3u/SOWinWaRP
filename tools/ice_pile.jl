@@ -1,0 +1,133 @@
+# ==============================================================================================
+# ice_pile.jl -- where does a run's ice pile up, and does B-SOSE pile there too?
+#
+#     julia --project=. tools/ice_pile.jl bsose_mitice
+#
+# WHY. bsose_mitice's progress line (the maximum of the MITgcm port's HEFF) climbed from 3-5 m in April to 21 m on
+# day 202; ClimaSeaIce runs piled ice in coastal corners (97E, 103E, 113-117E). One maximum says nothing about where.
+#
+# HOW. HEFF = h·ℵ (the file's h is per ice area) from <RUN>_sea_ice.nc daily snapshots, against B-SOSE's 5-day
+# SIheff in the same cell. Runs on B-SOSE's grid (bsose_num, bsose_mitice) match B-SOSE cell for cell; the B-SOSE
+# columns and rows are found from the coordinates and checked, so another grid stops with an error. A cell is coastal
+# when one of its 8 neighbours is land (B-SOSE's SIheff is NaN there). B-SOSE's record for a day is the one whose
+# 5-day window (stamp - 5 days, stamp] holds it.
+#
+# PRINTS
+#   every 10 days: the run's max HEFF, its cell (lon, lat, coastal?), ℵ, ice speed there, B-SOSE's HEFF in that cell;
+#                  cells above THICK m in the run and in B-SOSE; B-SOSE's own max HEFF in the box
+#   the TOP cells by the run's time-max HEFF (one per 3x3 neighbourhood), each with B-SOSE's time-max in that cell
+# WRITES (OUTDIR, default plots/<RUN>/): <RUN>_ice_pile.png, time-max HEFF maps, run and B-SOSE
+# ENV: DIR, OUTDIR, BSOSE_DIR, THICK (5, m), TOP (15)
+# ==============================================================================================
+
+@isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
+using NCDatasets, CairoMakie, Dates, Printf, Statistics
+
+ENV["HDF5_USE_FILE_LOCKING"] = "FALSE"
+
+RUN = isempty(ARGS) ? get(ENV, "RUN", "") : ARGS[1]
+isempty(RUN) && error("give the run name: julia --project=. tools/ice_pile.jl <RUN>")
+DIR       = get(ENV, "DIR", ".")
+OUTDIR    = get(ENV, "OUTDIR", joinpath("plots", RUN))
+BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
+THICK     = parse(Float64, get(ENV, "THICK", "5"))
+TOP       = parse(Int, get(ENV, "TOP", "15"))
+
+g(A) = Float64.(coalesce.(A, NaN))
+z(A) = replace(A, NaN => 0.0)
+
+# ── run ──────────────────────────────────────────────────────────────────────────────────────
+path = run_file(RUN, "sea_ice"; dir = DIR)
+isfile(path) || error("$path not found; set DIR to the run directory")
+ds = NCDataset(path)
+λ = g(ds["λ_caa"][:]); φ = g(ds["φ_aca"][:])
+Nx, Ny = length(λ), length(φ)
+start = DateTime(ds.attrib["start_date"])
+ts = g(ds["time"][:]); Nt = length(ts)
+days = [start + Millisecond(round(Int, 1000t)) for t in ts]
+rd(name) = (v = ds[name]; z(g(ndims(v) == 4 ? v[:, :, 1, :] : v[:, :, :])))
+H = rd("h") .* rd("ℵ"); A = rd("ℵ")
+U, V = rd("u"), rd("v")
+close(ds)
+size(U, 1) == Nx + 1 && (U = (U[1:Nx, :, :] .+ U[2:Nx+1, :, :]) ./ 2)      # faces to centres, for a speed
+size(V, 2) == Ny + 1 && (V = (V[:, 1:Ny, :] .+ V[:, 2:Ny+1, :]) ./ 2)
+speed = sqrt.(U[1:Nx, 1:Ny, :] .^ 2 .+ V[1:Nx, 1:Ny, :] .^ 2)
+@info @sprintf("%s: %d daily snapshots %s to %s, %d x %d cells, max HEFF %.2f m", RUN, Nt, Date(days[1]), Date(days[end]), Nx, Ny, maximum(H))
+
+# ── B-SOSE, the same cells ───────────────────────────────────────────────────────────────────
+function bfile(token, y)
+    want = lowercase("$(token)_bsoseI156_$(y)_5day.nc")
+    hits = filter(f -> lowercase(f) == want, readdir(BSOSE_DIR))
+    isempty(hits) ? error("no $want in $BSOSE_DIR") : joinpath(BSOSE_DIR, first(hits))
+end
+years = year(days[1]):year(days[end])
+xc, yc = NCDataset(d -> (g(d["XC"][:]), g(d["YC"][:])), bfile("SIheff", first(years)))
+xc = ndims(xc) == 1 ? xc : xc[:, 1]; yc = ndims(yc) == 1 ? yc : yc[1, :]
+Ir = [argmin(abs.(xc .- x)) for x in λ]; Jr = [argmin(abs.(yc .- y)) for y in φ]
+dI, dJ = maximum(abs.(xc[Ir] .- λ)), maximum(abs.(yc[Jr] .- φ))
+(dI < 1e-3 && dJ < 1e-3 && Ir == Ir[1]:Ir[end] && Jr == Jr[1]:Jr[end]) ||
+    error(@sprintf("the run is not on B-SOSE's grid: centres differ by up to %.4f° in longitude, %.4f° in latitude", dI, dJ))
+bstamp = DateTime[]; BH = Array{Float64}[]
+for y in years
+    NCDataset(bfile("SIheff", y)) do d
+        v = d[first(k for k in ("SIheff", "SIHeff", "SIHEFF") if haskey(d, k))]
+        for (n, t) in enumerate(DateTime.(d["time"][:]))
+            push!(bstamp, t); push!(BH, g(v[Ir, Jr, n]))
+        end
+    end
+end
+land = isnan.(BH[1])
+@info @sprintf("B-SOSE: %d 5-day records, columns %d-%d, rows %d-%d; %d land cells in the box", length(bstamp), Ir[1], Ir[end], Jr[1], Jr[end], count(land))
+brec(d) = (n = findfirst(t -> t - Day(5) < d <= t, bstamp); n === nothing ? 0 : n)
+nb = brec.(days)
+bH(n) = n == 0 ? fill(NaN, Nx, Ny) : z(BH[n])
+coastal = [!land[i, j] && any(land[clamp(i + a, 1, Nx), clamp(j + b, 1, Ny)] for a in -1:1, b in -1:1) for i in 1:Nx, j in 1:Ny]
+H[land, :] .= 0                                                            # the run's own land cells hold no ice anyway
+cell(i, j) = @sprintf("%7.2fE %6.2fS %-7s", λ[i], -φ[j], coastal[i, j] ? "coast" : "open")
+
+# ── every 10 days ────────────────────────────────────────────────────────────────────────────
+bar = "="^140
+println("\n", bar, "\nICE PILE, $RUN against B-SOSE (5-day SIheff, same cell): HEFF = h·ℵ in m, every 10 days\n", bar)
+@printf("  %-10s | %-24s %7s %5s %7s %9s | %8s %8s | %9s\n", "date", "run's thickest cell", "HEFF", "ℵ", "|u| m/s",
+        "B-SOSE", "n>$(THICK)m", "B-SOSE", "B-SOSE max")
+for n in 1:10:Nt
+    h = H[:, :, n]; k = argmax(h); i, j = Tuple(k)
+    b = bH(nb[n])
+    @printf("  %-10s | %s %7.2f %5.2f %7.3f %9.2f | %8d %8d | %9.2f\n", Date(days[n]), cell(i, j), h[k], A[i, j, n],
+            speed[i, j, n], b[i, j], count(>(THICK), h), count(>(THICK), b), maximum(b))
+end
+
+# ── the thickest places over the run ─────────────────────────────────────────────────────────
+Hmax = dropdims(maximum(H; dims = 3); dims = 3); tmax = [argmax(H[i, j, :]) for i in 1:Nx, j in 1:Ny]
+used = unique(filter(!=(0), nb))
+Bmax = maximum(cat((z(BH[n]) for n in used)...; dims = 3); dims = 3)[:, :, 1]
+Bmax[land] .= NaN
+println("\n  TOP $TOP cells by the run's time-max HEFF (one per 3x3 neighbourhood), against B-SOSE's time-max over the same records")
+@printf("  %-24s %4s %4s | %8s %-10s %7s | %8s\n", "cell", "i", "j", "run max", "on", "mean", "B-SOSE")
+taken = falses(Nx, Ny); shown = 0
+for k in sortperm(vec(Hmax); rev = true)
+    shown >= TOP && break
+    i, j = Tuple(CartesianIndices(Hmax)[k])
+    taken[i, j] && continue
+    taken[max(1, i - 1):min(Nx, i + 1), max(1, j - 1):min(Ny, j + 1)] .= true
+    @printf("  %s %4d %4d | %8.2f %-10s %7.2f | %8.2f\n", cell(i, j), i, j, Hmax[i, j], Date(days[tmax[i, j]]),
+            mean(H[i, j, :]), Bmax[i, j])
+    global shown += 1
+end
+thick = Hmax .> THICK
+@printf("\n  cells ever above %.0f m: run %d (%d coastal), B-SOSE %d (%d coastal)\n", THICK, count(thick), count(thick .& coastal),
+        count(z(Bmax) .> THICK), count((z(Bmax) .> THICK) .& coastal))
+println()
+
+# ── maps ─────────────────────────────────────────────────────────────────────────────────────
+mkpath(OUTDIR)
+Hm = copy(Hmax); Hm[land] .= NaN
+cr = (0, max(5.0, quantile(filter(isfinite, vec(Hm)), 0.999)))
+fig = Figure(size = (1400, 560), fontsize = 13)
+Label(fig[0, 1:3], @sprintf("%s: time-max HEFF, %s to %s (m)", RUN, Date(days[1]), Date(days[end])); font = :bold, fontsize = 15)
+for (c, (X, t)) in enumerate(((Hm, "run (daily)"), (Bmax, "B-SOSE (5-day)")))
+    ax = Axis(fig[1, c]; title = t, xlabel = "longitude (°E)", ylabel = "latitude")
+    global hm = heatmap!(ax, λ, φ, X; colormap = :thermal, colorrange = cr, nan_color = :grey80, highclip = :red)
+end
+Colorbar(fig[1, 3], hm; label = "m")
+out = joinpath(OUTDIR, "$(RUN)_ice_pile.png"); save(out, fig); @info "wrote $out"
