@@ -15,6 +15,11 @@
 #   ice start, open sides   ClimaSeaIce's nesting   -> B-SOSE's 5-day SIheff, SIarea, SIuice, SIvice (snow from the
 #                                                       monthly SIhsnow/SIheff ratio), MITgcm's pkg/obcs ice rules
 #   albedos        SeaIceAlbedo in the radiation    -> MITgcm's own, inside the ice's surface solve
+#   ice thickness  no cap                           -> HEFF cut to 3 m each step (heff_max), as i156's output never
+#                                                      exceeds 3.00 m; the cut goes to the ocean as melt water, salt
+#                                                      and latent heat (checkpoint64's SEAICE_CAP_HEFF). Without it the
+#                                                      2026-12-31 run piled 21 m at 96-97E and 103E, 65S, where i156
+#                                                      sits at 3.00 m
 # KNOWN DIFFERENCES FROM B-SOSE THAT STAY: the ocean (Oceananigans, CATKE, TEOS-10, split RK3); the shortwave's
 # penetration profile in the ocean (NumericalEarth's two-colour, not Jerlov's swfrac); the ice tilt from g·η only (our
 # ocean feels no ice load); the ice steps with the coupler's previous Δt; the first ocean step has no surface fluxes.
@@ -58,6 +63,9 @@ const end_date     = DateTime(2015, 3, 2, 6)
 const Δt_max       = 20minutes                 # B-SOSE deltaT 1200 s, the ice's too
 const CFL          = 0.8                       # horizontal Courant number, the ocean's
 const output_interval = 1days
+const heff_max     = 3.0                       # m: B-SOSE i156's SIheff never exceeds 3.00 m (2013-2024 monthly, 2014 5-day);
+                                               # cut as checkpoint64's SEAICE_CAP_HEFF (MAX_HEFF), the excess to the ocean
+                                               # as melt water. How i156 caps is asked of the B-SOSE team (2026-12-31).
 
 let want = (NumericalEarth = v"0.9.5", Oceananigans = v"0.118.3"),
     have = (NumericalEarth = pkgversion(NumericalEarth), Oceananigans = pkgversion(Oceananigans))
@@ -121,7 +129,7 @@ end
 include(joinpath(@__DIR__, "..", "src", "mitgcm_sea_ice_component.jl"))
 sea_ice = mitgcm_sea_ice(child, g, start_date, end_date; bdir = BDIR,
                          reference_density = NumericalEarth.EarthSystemModels.reference_density(ocean),
-                         heat_capacity = NumericalEarth.EarthSystemModels.heat_capacity(ocean))
+                         heat_capacity = NumericalEarth.EarthSystemModels.heat_capacity(ocean), heff_max)
 
 # ## Atmosphere and the coupled model
 #

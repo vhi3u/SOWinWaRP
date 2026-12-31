@@ -99,7 +99,8 @@ end
 
 seaice_reg_ridge.F: remove negative ice and snow, remove ice thinner than siEps (and its snow; the categories'
 surface temperatures go back to 0 °C), and keep AREA in [area_floor, area_max] where there is ice or snow, 0 where
-there is none. Returns `(HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg)`, the last two the thickness added (m).
+there is none; with `p.heff_max` finite, cut HEFF to it (checkpoint64's SEAICE_CAP_HEFF, the cut booked in dH_neg).
+Returns `(HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg)`, the last two the thickness added (m).
 """
 @inline function reg_ridge(HEFF, AREA, HSNOW, TICES::NTuple{N}, p::SeaIceParameters) where N
     FT = typeof(HEFF)
@@ -114,6 +115,10 @@ there is none. Returns `(HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg)`, the last tw
     end
     HEFF += t1; HSNOW += t2
     dH_neg += t1; dS_neg += t2
+    if HEFF > p.heff_max                       # checkpoint64 SEAICE_CAP_HEFF (B-SOSE i156's 3 m ceiling); off by default
+        t3 = p.heff_max - HEFF
+        HEFF += t3; dH_neg += t3
+    end
     (HEFF == 0 && HSNOW == 0) && (AREA = zero(FT))
     (HEFF > 0 || HSNOW > 0) && (AREA = max(AREA, p.area_floor))
     AREA = min(AREA, p.area_max)

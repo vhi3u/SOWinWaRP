@@ -64,6 +64,9 @@ struct SeaIceParameters{FT, N}
     eps          :: FT     # SEAICE_EPS 1e-10
     eps_sq       :: FT     # SEAICE_EPS²
     celsius2K    :: FT     # 273.15
+    # ── B-SOSE i156 only (not checkpoint68u)
+    heff_max     :: FT     # HEFF cap (m), Inf = none. i156's SIheff never exceeds 3.00 m (2013-2024); booked as
+                           # checkpoint64's SEAICE_CAP_HEFF did: the excess joins d_HEFFbyNEG (seaice_reg_ridge here)
 end
 
 """
@@ -79,14 +82,16 @@ end
 
 """
     i156_parameters(FT = Float64; Δt, Δz_surface, ρ₀ = 1035, ρ_fresh = ρ₀, c_ocean = 3994, multDim = 7,
-                    shortwave_heating = true)
+                    shortwave_heating = true, heff_max = Inf)
 
 The parameter set of B-SOSE i156's sea ice for an ocean of top-cell thickness `Δz_surface` stepped every `Δt`.
 `shortwave_heating = true` is B-SOSE's build (CPP_OPTIONS.h defines SHORTWAVE_HEATING): the open-water growth then
-leaves out the shortwave that passes the top cell.
+leaves out the shortwave that passes the top cell. `heff_max` caps HEFF (m) in `reg_ridge`, the way checkpoint64's
+SEAICE_CAP_HEFF did (MAX_HEFF; retired by checkpoint65): the excess counts as d_HEFFbyNEG, so the ocean receives it
+as fresh water and salt and supplies its latent heat. The default, no cap, is checkpoint68u.
 """
 function i156_parameters(FT = Float64; Δt, Δz_surface, ρ₀ = 1035.0, ρ_fresh = ρ₀, c_ocean = 3994.0, multDim = 7,
-                         shortwave_heating = true)
+                         shortwave_heating = true, heff_max = Inf)
     piston = min(12.5 * 0.0056 * 0.0125, Δz_surface / Δt)
     swf = shortwave_heating ? jerlov_swfrac(-Δz_surface) : 0.0
     pdf = ntuple(_ -> FT(1 / multDim), multDim)
@@ -98,7 +103,7 @@ function i156_parameters(FT = Float64; Δt, Δz_surface, ρ₀ = 1035.0, ρ_fres
         0.0901, -0.0575, 4.0,
         0.5, 1e-5, 0.05, 1e-5, 1.0, 1e-5,
         0.0, piston, 1.0, 1.0, 0.0, swf, pdf,
-        6, 60.0, -50.0, 1e-10, 1e-20, 273.15)
+        6, 60.0, -50.0, 1e-10, 1e-20, 273.15, heff_max)
 end
 
 # ── EXF (Large & Yeager 2004 bulk, exf_readparms.F 329-372) ───────────────────────────────────────────────────
