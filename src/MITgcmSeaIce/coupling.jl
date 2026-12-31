@@ -83,7 +83,8 @@ One sea-ice step in seaice_model.F's order, in place on `ice = (; HEFF, AREA, HS
   2. dynamics_step! (boundary ice velocity, LSR, then the stress the ocean feels into `out.fu`, `out.fv`, then the clip)
   3. advect_ice!
   4. reg_ridge + growth on every ocean cell, the fluxes into `out.Qnet`, `out.Qsw`, `out.EmPmR`, `out.saltFlux`
-     (`thermodynamics = false`: reg_ridge only, and `out`'s cell fluxes are left alone)
+     (`thermodynamics = false`: reg_ridge only, and `out`'s cell fluxes are left alone); an `out.cut` accumulates
+     the ice the HEFF cap removes (m)
   5. the boundary ice (OBCS_APPLY_SEAICE)
 `forcing = (; θ, S, uVel, vVel, eta, Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff)`: the ocean's top level
 (θ, S at the centres, uVel, vVel on the faces, the sea surface height eta) as it is at the start of the step, and
@@ -107,7 +108,8 @@ function seaice_step!(ice, f, out, g::DynamicsGrid, p::SeaIceParameters, pd::Dyn
     if thermodynamics
         ice_thermodynamics!(ice.HEFF, ice.AREA, ice.HSNOW, ice.TICES, out.Qnet, out.Qsw, out.EmPmR, out.saltFlux,
                             f.θ, f.S, ice.uIce, ice.vIce, f.Ta, f.qa, f.uwind, f.vwind, f.swdown, f.lwdown,
-                            f.precip, f.runoff, adv.maskC, p, exf; urel = bufs.urel, vrel = bufs.vrel)
+                            f.precip, f.runoff, adv.maskC, p, exf; urel = bufs.urel, vrel = bufs.vrel,
+                            cut = get(out, :cut, nothing))
     else
         ice_reg_ridge!(ice.HEFF, ice.AREA, ice.HSNOW, ice.TICES, p)
     end

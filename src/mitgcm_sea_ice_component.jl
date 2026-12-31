@@ -89,6 +89,7 @@ mutable struct MITgcmIce{G, B, I, F, O, D, P, BI}
     time :: Float64         # the ice's own time (s since start_date)
     last_passes :: Vector{NTuple{4, Float64}}
     heff_max :: Float64     # HEFF cap (m), Inf = none (i156_parameters)
+    cap_heat :: Bool        # the cut takes its latent heat from the ocean (checkpoint64) or none (i156_parameters)
 end
 
 Base.summary(::MITgcmIce) = "MITgcmIce (B-SOSE i156's sea ice, MITgcm checkpoint68u)"
@@ -196,14 +197,17 @@ _at_date(recs, key, dates, d) = ((a, w) = _bracket(dates, d); (1 - w) .* recs[ke
 
 # ── building it ───────────────────────────────────────────────────────────────────────────────────────────────────
 """
-    mitgcm_sea_ice(child, g, start_date, end_date; bdir, tile = (45, 45), halo = (1, 1), heff_max = Inf)
+    mitgcm_sea_ice(child, g, start_date, end_date; bdir, tile = (45, 45), halo = (1, 1), heff_max = Inf,
+                   cap_heat = true)
 
 The component on the nest `g` (bsose_nest_grid) of the ocean model `child`, started from B-SOSE's ice at
 `start_date`, with B-SOSE's ice on the open sides (west, east, north) to `end_date`. `heff_max` caps the ice
-thickness HEFF (m) as checkpoint64's SEAICE_CAP_HEFF did (i156_parameters); the default is no cap.
+thickness HEFF (m) as checkpoint64's SEAICE_CAP_HEFF did (i156_parameters); the default is no cap. `cap_heat =
+false` books the cut as fresh water and salt only, no latent heat. `si.out.cut` accumulates the ice cut (m, padded
+arrays); the caller reads and zeroes it.
 """
 function mitgcm_sea_ice(child, g, start_date, end_date; bdir, tile = MITICE_TILE, halo = MITICE_HALO,
-                        reference_density = 1035.0, heat_capacity, heff_max = Inf)
+                        reference_density = 1035.0, heat_capacity, heff_max = Inf, cap_heat = true)
     grid = child.grid
     arch = architecture(grid)
     AT = array_type(arch)
@@ -252,7 +256,7 @@ function mitgcm_sea_ice(child, g, start_date, end_date; bdir, tile = MITICE_TILE
     ice = (HEFF = dev(HEFF), AREA = dev(AREA), HSNOW = dev(HSNOW), TICES = dev(TICES), uIce = dev(uIce), vIce = dev(vIce))
     forcing = (θ = z(), S = z(), uVel = z(), vVel = z(), eta = z(), Ta = z(), qa = z(), uwind = z(), vwind = z(),
                swdown = z(), lwdown = z(), precip = z(), runoff = 0.0)
-    out = (Qnet = z(), Qsw = z(), EmPmR = z(), saltFlux = z(), fu = z(), fv = z())
+    out = (Qnet = z(), Qsw = z(), EmPmR = z(), saltFlux = z(), fu = z(), fv = z(), cut = z())
     side(n) = (h = dev(zeros(n)), a = dev(zeros(n)), sn = dev(zeros(n)), u = dev(zeros(n)), v = dev(zeros(n)))
     boundary = BoundaryIce(west = side(Npy), east = side(Npy), north = side(Nx))
 
@@ -265,7 +269,7 @@ function mitgcm_sea_ice(child, g, start_date, end_date; bdir, tile = MITICE_TILE
     Δz = Float64(Oceananigans.Operators.Δzᶜᶜᶜ(1, 1, Nz, Oceananigans.Architectures.on_architecture(Oceananigans.Architectures.CPU(), grid)))
     si = MITgcmIce(dgd, seaice_buffers(dgd), ice, forcing, out, fields, parent, boundary, j0, Nx, Ny, Δz,
                    Float64(reference_density), Float64(heat_capacity), ExfParameters(; ρ_fresh = MITICE_RHO_FRESH),
-                   0.0, NTuple{4, Float64}[], Float64(heff_max))
+                   0.0, NTuple{4, Float64}[], Float64(heff_max), Bool(cap_heat))
     si.time = 0.0
     set_mitgcm_boundary!(si, start_date)
     write_mitgcm_ice_fields!(si)
@@ -420,7 +424,7 @@ function mitgcm_ice_step!(si::MITgcmIce, cm, Δt)
     t = cm.clock.time
     set_mitgcm_boundary!(si, MITICE_START[] + Millisecond(round(Int, 1000t)))
     p = i156_parameters(; Δt, Δz_surface = si.Δz, ρ₀ = si.ρ₀, ρ_fresh = MITICE_RHO_FRESH, c_ocean = si.c,
-                        heff_max = si.heff_max)
+                        heff_max = si.heff_max, cap_heat = si.cap_heat)
     pd = i156_dynamics(; Δt, ρ₀ = si.ρ₀, sIceLoadFac = 0.0)      # tilt from g·η only (header)
     first_step = MITICE_FIRST[]
     # the first step keeps the ice before the step, after the dynamics and before the thermodynamics (host copies)

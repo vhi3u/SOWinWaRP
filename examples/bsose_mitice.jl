@@ -15,7 +15,7 @@
 #   ice start, open sides   ClimaSeaIce's nesting   -> B-SOSE's 5-day SIheff, SIarea, SIuice, SIvice (snow from the
 #                                                       monthly SIhsnow/SIheff ratio), MITgcm's pkg/obcs ice rules
 #   albedos        SeaIceAlbedo in the radiation    -> MITgcm's own, inside the ice's surface solve
-#   ice thickness  no cap                           -> HEFF cut to 3 m each step (heff_max), as i156's output never
+#   ice thickness  no cap                           -> HEFF cut to 3 m each step (heff_max, no latent heat: cap_heat), as i156's output never
 #                                                      exceeds 3.00 m; the cut goes to the ocean as melt water, salt
 #                                                      and latent heat (checkpoint64's SEAICE_CAP_HEFF). Without it the
 #                                                      2026-12-31 run piled 21 m at 96-97E and 103E, 65S, where i156
@@ -66,6 +66,9 @@ const output_interval = 1days
 const heff_max     = 3.0                       # m: B-SOSE i156's SIheff never exceeds 3.00 m (2013-2024 monthly, 2014 5-day);
                                                # cut as checkpoint64's SEAICE_CAP_HEFF (MAX_HEFF), the excess to the ocean
                                                # as melt water. How i156 caps is asked of the B-SOSE team (2026-12-31).
+const cap_heat     = false                     # the cut takes no latent heat from the ocean: checkpoint64's booking
+                                               # (true) cooled the 4.2 m top cell 17 K per metre cut, and the
+                                               # supercooled water regrew ice that was cut again (-66 °C by day 55)
 
 let want = (NumericalEarth = v"0.9.5", Oceananigans = v"0.118.3"),
     have = (NumericalEarth = pkgversion(NumericalEarth), Oceananigans = pkgversion(Oceananigans))
@@ -129,7 +132,7 @@ end
 include(joinpath(@__DIR__, "..", "src", "mitgcm_sea_ice_component.jl"))
 sea_ice = mitgcm_sea_ice(child, g, start_date, end_date; bdir = BDIR,
                          reference_density = NumericalEarth.EarthSystemModels.reference_density(ocean),
-                         heat_capacity = NumericalEarth.EarthSystemModels.heat_capacity(ocean), heff_max)
+                         heat_capacity = NumericalEarth.EarthSystemModels.heat_capacity(ocean), heff_max, cap_heat)
 
 # ## Atmosphere and the coupled model
 #
@@ -198,10 +201,15 @@ function progress(sim)
     T, S = top_level(child.tracers.T), top_level(child.tracers.S)
     ℵ, h = Array(interior(sea_ice.fields.ℵ, :, :, 1)), Array(interior(sea_ice.fields.h, :, :, 1))
     sweeps = isempty(sea_ice.last_passes) ? 0 : Int(maximum(first.(sea_ice.last_passes)))
-    @info @sprintf("day %.1f, iter %d, Δt %.1f min | surface T (%.2f, %.2f), S (%.2f, %.2f) | max |u| %.2f m/s | ice %.2f 10⁶ km², %.0f km³, max HEFF %.2f m, LSR sweeps ≤ %d | wall %s",
+    # the ice the cap cut since the last line (nest rows only), and where the coldest surface water is
+    cut = Array(sea_ice.out.cut)[:, sea_ice.j0+1:sea_ice.j0+sea_ice.Ny]
+    fill!(sea_ice.out.cut, 0)
+    Tmin, Imin = findmin(ifelse.(wet, T, Inf))
+    @info @sprintf("day %.1f, iter %d, Δt %.1f min | surface T (%.2f, %.2f), S (%.2f, %.2f) | coldest at %.2fE %.2fS | max |u| %.2f m/s | ice %.2f 10⁶ km², %.0f km³, max HEFF %.2f m, cap cut %.2f km³ in %d cells | LSR sweeps ≤ %d | wall %s",
                    time(sim) / 86400, iteration(sim), sim.Δt / 60, extrema(T[wet])..., extrema(S[wet])...,
+                   g.λc[Imin[1]], -g.φc[Imin[2]],
                    maximum(abs, child.velocities.u), sum(ℵ .* AREAS) / 1e12, sum(h .* ℵ .* AREAS) / 1e9, ice_volume(),
-                   sweeps, prettytime(1e-9 * (time_ns() - wall_time[])))
+                   sum(cut .* AREAS) / 1e9, count(>(0), cut), sweeps, prettytime(1e-9 * (time_ns() - wall_time[])))
     wall_time[] = time_ns()
 end
 simulation.callbacks[:progress] = Callback(progress, TimeInterval(output_interval))

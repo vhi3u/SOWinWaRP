@@ -99,8 +99,9 @@ end
 
 seaice_reg_ridge.F: remove negative ice and snow, remove ice thinner than siEps (and its snow; the categories'
 surface temperatures go back to 0 °C), and keep AREA in [area_floor, area_max] where there is ice or snow, 0 where
-there is none; with `p.heff_max` finite, cut HEFF to it (checkpoint64's SEAICE_CAP_HEFF, the cut booked in dH_neg).
-Returns `(HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg)`, the last two the thickness added (m).
+there is none; with `p.heff_max` finite and `p.cap_heat`, cut HEFF to it (checkpoint64's SEAICE_CAP_HEFF, the cut
+booked in dH_neg). Returns `(HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg, dH_cap)`: the thickness added (m), and of
+dH_neg the cap's part.
 """
 @inline function reg_ridge(HEFF, AREA, HSNOW, TICES::NTuple{N}, p::SeaIceParameters) where N
     FT = typeof(HEFF)
@@ -115,14 +116,15 @@ Returns `(HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg)`, the last two the thickness
     end
     HEFF += t1; HSNOW += t2
     dH_neg += t1; dS_neg += t2
-    if HEFF > p.heff_max                       # checkpoint64 SEAICE_CAP_HEFF (B-SOSE i156's 3 m ceiling); off by default
-        t3 = p.heff_max - HEFF
-        HEFF += t3; dH_neg += t3
+    dH_cap = zero(FT)
+    if p.cap_heat && HEFF > p.heff_max         # checkpoint64 SEAICE_CAP_HEFF (B-SOSE i156's 3 m ceiling); off by default
+        dH_cap = p.heff_max - HEFF
+        HEFF += dH_cap; dH_neg += dH_cap
     end
     (HEFF == 0 && HSNOW == 0) && (AREA = zero(FT))
     (HEFF > 0 || HSNOW > 0) && (AREA = max(AREA, p.area_floor))
     AREA = min(AREA, p.area_max)
-    return (; HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg)
+    return (; HEFF, AREA, HSNOW, TICES, dH_neg, dS_neg, dH_cap)
 end
 
 """
@@ -328,13 +330,23 @@ end
 
 One sea-ice thermodynamic step for one cell, MITgcm's order: `reg_ridge` then `growth`. `atmosphere` has fields
 `Ta, qa, u, v, swdown, lwdown, precip, runoff`; `open_water` is `exf_open_water`'s result (or NumericalEarth's
-open-water fluxes in MITgcm's signs).
+open-water fluxes in MITgcm's signs). The result has `growth`'s fields and `dH_cap` (m, ≤ 0), the ice the HEFF cap
+removed: in `reg_ridge` (`p.cap_heat`, checkpoint64's booking) or, with `p.cap_heat = false`, after `growth`, the cut
+going to the ocean as fresh water and salt, as `growth` books melt, but with no latent heat.
 """
 @inline function thermodynamic_step(HEFF, AREA, HSNOW, TICES, θ, S, ui, vi, atm, ow, mask, p::SeaIceParameters)
     r = reg_ridge(HEFF, AREA, HSNOW, TICES, p)
-    return growth(r.HEFF, r.AREA, r.HSNOW, r.TICES, r.dH_neg, r.dS_neg, θ, S, ui, vi,
-                  atm.Ta, atm.qa, atm.u, atm.v, atm.swdown, atm.lwdown, atm.precip,
-                  ow.Qnet, ow.Qsw, ow.evap, atm.runoff, mask, p)
+    g = growth(r.HEFF, r.AREA, r.HSNOW, r.TICES, r.dH_neg, r.dS_neg, θ, S, ui, vi,
+               atm.Ta, atm.qa, atm.u, atm.v, atm.swdown, atm.lwdown, atm.precip,
+               ow.Qnet, ow.Qsw, ow.evap, atm.runoff, mask, p)
+    FT = typeof(g.HEFF)
+    p.cap_heat && return merge(g, (; dH_cap = r.dH_cap))
+    cut = max(g.HEFF - p.heff_max, zero(FT))                  # 0 with no cap (heff_max = Inf)
+    w = mask * cut * p.ρ_ice / p.Δt                           # kg/m²/s of ice to the ocean
+    return merge(g, (; HEFF = g.HEFF - cut,
+                       EmPmR = g.EmPmR - w,                      # as growth's t1 * convertHI2PRECIP * rhoConstFresh
+                       saltFlux = g.saltFlux - w * max(zero(FT), min(p.salt0, S)),
+                       dH_cap = -cut))
 end
 
 # ── whole fields (stage 4c): one kernel over the cells, on the arrays' device ─────────────────────────────────────
@@ -343,7 +355,8 @@ end
 @inline _at(x::AbstractArray, i, j) = @inbounds x[i, j]
 
 @kernel function _ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
-                                      Ta, qa, uwind, vwind, urel, vrel, swdown, lwdown, precip, runoff, mask, p, exf)
+                                      Ta, qa, uwind, vwind, urel, vrel, swdown, lwdown, precip, runoff, mask, p, exf,
+                                      cut)
     i, j = @index(Global, NTuple)
     Nx, Ny = size(HEFF)
     @inbounds if mask[i, j] > 0
@@ -361,25 +374,28 @@ end
                                mask[i, j], p)
         HEFF[i, j] = r.HEFF; AREA[i, j] = r.AREA; HSNOW[i, j] = r.HSNOW; TICES[i, j] = r.TICES
         Qnet[i, j] = r.Qnet; Qsw[i, j] = r.Qsw; EmPmR[i, j] = r.EmPmR; saltFlux[i, j] = r.saltFlux
+        cut === nothing || (cut[i, j] -= r.dH_cap)
     end
 end
 
 """
     ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
-                        Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf; urel = uwind, vrel = vwind)
+                        Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p, exf; urel = uwind, vrel = vwind,
+                        cut = nothing)
 
 `thermodynamic_step` on every ocean cell (`mask > 0`; land cells are left alone), with EXF's open-water fluxes
 from `θ` (`exf_open_water`, with the wind relative to the ocean `urel`, `vrel`; over the ice the wind `uwind`,
 `vwind` relative to the ice, as seaice_growth.F: never the ocean-relative wind there), the ice velocity on the faces (`uIce`, `vIce`) averaged to the
 centre for the ice-ocean heat flux. Updates the ice in place and writes the fluxes into the ocean (`Qnet`, `Qsw`,
 `EmPmR`, `saltFlux`, MITgcm's signs). The forcing (`S`, `Ta`, ... `runoff`) may be fields or constants. `TICES`
-holds an NTuple of the category surface temperatures per cell.
+holds an NTuple of the category surface temperatures per cell. `cut`, if given, accumulates the ice the HEFF cap
+removes (m; the caller zeroes it).
 """
 function ice_thermodynamics!(HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S, uIce, vIce,
                              Ta, qa, uwind, vwind, swdown, lwdown, precip, runoff, mask, p::SeaIceParameters,
-                             exf::ExfParameters; urel = uwind, vrel = vwind)
+                             exf::ExfParameters; urel = uwind, vrel = vwind, cut = nothing)
     launch!(_ice_thermodynamics!, HEFF, size(HEFF), HEFF, AREA, HSNOW, TICES, Qnet, Qsw, EmPmR, saltFlux, θ, S,
-            uIce, vIce, Ta, qa, uwind, vwind, urel, vrel, swdown, lwdown, precip, runoff, mask, p, exf)
+            uIce, vIce, Ta, qa, uwind, vwind, urel, vrel, swdown, lwdown, precip, runoff, mask, p, exf, cut)
     return HEFF, AREA, HSNOW
 end
 
