@@ -76,7 +76,13 @@ for y in years
         end
     end
 end
-land = isnan.(BH[1])
+# land from grid.nc's Depth (SIheff is 0 on land, not NaN), on the same columns and rows
+land = NCDataset(joinpath(BSOSE_DIR, "grid.nc")) do d
+    D = g(d["Depth"][:, :])
+    size(D) == (length(xc), length(yc)) || error("grid.nc Depth $(size(D)) against SIheff's XC×YC ($(length(xc)), $(length(yc)))")
+    maximum(abs.(g(d["YC"][1, Jr]) .- φ)) < 1e-3 || error("grid.nc's rows are not SIheff's")
+    z(D[Ir, Jr]) .<= 0
+end
 @info @sprintf("B-SOSE: %d 5-day records, columns %d-%d, rows %d-%d; %d land cells in the box", length(bstamp), Ir[1], Ir[end], Jr[1], Jr[end], count(land))
 brec(d) = (n = findfirst(t -> t - Day(5) < d <= t, bstamp); n === nothing ? 0 : n)
 nb = brec.(days)
@@ -95,6 +101,24 @@ for n in 1:10:Nt
     b = bH(nb[n])
     @printf("  %-10s | %s %7.2f %5.2f %7.3f %9.2f | %8d %8d | %9.2f\n", Date(days[n]), cell(i, j), h[k], A[i, j, n],
             speed[i, j, n], b[i, j], count(>(THICK), h), count(>(THICK), b), maximum(b))
+end
+
+# ── is B-SOSE's thickness capped? ────────────────────────────────────────────────────────────
+# Every record's maximum in the box is 3.00 m: count the cells at it. A cap shows as many cells within a centimetre of
+# one value and none above it; a natural maximum as a thin tail.
+allb = reduce(vcat, (vec(z(BH[n])[.!land]) for n in eachindex(BH)))
+top = maximum(allb)
+@printf("\n  B-SOSE SIheff, all %d records in the box: max %.6f m; cells within 1 mm of it %d, within 1 cm %d, 2.9-%.2f m %d, 2.5-2.9 m %d, 2-2.5 m %d\n",
+        length(BH), top, count(>(top - 1e-3), allb), count(>(top - 1e-2), allb), top, count(x -> 2.9 <= x, allb),
+        count(x -> 2.5 <= x < 2.9, allb), count(x -> 2 <= x < 2.5, allb))
+let p = filter(isfile, [joinpath(BSOSE_DIR, f) for f in readdir(BSOSE_DIR) if occursin(r"^siheff_bsosei156_.*monthly\.nc$"i, f)])
+    for f in p
+        NCDataset(f) do d
+            v = d[first(k for k in ("SIheff", "SIHeff", "SIHEFF") if haskey(d, k))]
+            m = maximum(n -> maximum(z(g(v[Ir, Jr, n]))[.!land]), 1:size(v, 3))
+            @printf("  %s: max over all %d monthly records %.6f m\n", basename(f), size(v, 3), m)
+        end
+    end
 end
 
 # ── the thickest places over the run ─────────────────────────────────────────────────────────
