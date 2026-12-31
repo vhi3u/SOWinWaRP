@@ -76,7 +76,7 @@ end
 
 """
     seaice_step!(ice, forcing, out, g::DynamicsGrid, p, pd, exf; bufs, boundary = nothing, thermodynamics = true,
-                 after_dynamics = nothing) -> passes
+                 after_dynamics = nothing, before_thermodynamics = nothing) -> passes
 
 One sea-ice step in seaice_model.F's order, in place on `ice = (; HEFF, AREA, HSNOW, TICES, uIce, vIce)`:
   1. EXF: the wind relative to the ocean, and the open-ocean stress on the faces into `out.fu`, `out.fv`
@@ -89,10 +89,12 @@ One sea-ice step in seaice_model.F's order, in place on `ice = (; HEFF, AREA, HS
 (θ, S at the centres, uVel, vVel on the faces, the sea surface height eta) as it is at the start of the step, and
 EXF's fields at the centres (Ta K, qa kg/kg, the 10 m wind, downward shortwave and longwave W/m², precip and runoff
 m/s); S, Ta, ... runoff may be numbers. `p = i156_parameters(; Δt, ...)`, `pd = i156_dynamics(; Δt, ...)` for this
-step's Δt. `after_dynamics(passes)` is called between 2 and 3 (the reference check reads the viscosities there).
+step's Δt. `after_dynamics(passes)` is called between 2 and 3 (the reference check reads the viscosities there),
+`before_thermodynamics()` between 3 and 4.
 """
 function seaice_step!(ice, f, out, g::DynamicsGrid, p::SeaIceParameters, pd::DynamicsParameters, exf::ExfParameters;
-                      bufs, boundary = nothing, thermodynamics = true, after_dynamics = nothing)
+                      bufs, boundary = nothing, thermodynamics = true, after_dynamics = nothing,
+                      before_thermodynamics = nothing)
     adv = g.adv
     relative_wind!(bufs.urel, bufs.vrel, f.uwind, f.vwind, f.uVel, f.vVel)
     exf_ocean_stress!(out.fu, out.fv, f.θ, f.Ta, f.qa, bufs.urel, bufs.vrel, f.swdown, f.lwdown, adv, exf;
@@ -101,6 +103,7 @@ function seaice_step!(ice, f, out, g::DynamicsGrid, p::SeaIceParameters, pd::Dyn
                             f.uVel, f.vVel, g, pd; buf = bufs.buf, boundary, ocean_stress = (out.fu, out.fv))
     after_dynamics === nothing || after_dynamics(passes)
     advect_ice!(ice.HEFF, ice.AREA, ice.HSNOW, ice.uIce, ice.vIce, adv, pd.Δt; work = bufs.adv)
+    before_thermodynamics === nothing || before_thermodynamics()
     if thermodynamics
         ice_thermodynamics!(ice.HEFF, ice.AREA, ice.HSNOW, ice.TICES, out.Qnet, out.Qsw, out.EmPmR, out.saltFlux,
                             f.θ, f.S, ice.uIce, ice.vIce, f.Ta, f.qa, f.uwind, f.vwind, f.swdown, f.lwdown,

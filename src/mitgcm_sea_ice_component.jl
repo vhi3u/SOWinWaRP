@@ -419,15 +419,23 @@ function mitgcm_ice_step!(si::MITgcmIce, cm, Δt)
     set_mitgcm_boundary!(si, MITICE_START[] + Millisecond(round(Int, 1000t)))
     p = i156_parameters(; Δt, Δz_surface = si.Δz, ρ₀ = si.ρ₀, ρ_fresh = MITICE_RHO_FRESH, c_ocean = si.c)
     pd = i156_dynamics(; Δt, ρ₀ = si.ρ₀, sIceLoadFac = 0.0)      # tilt from g·η only (header)
-    passes = seaice_step!(si.ice, si.forcing, si.out, si.grid, p, pd, si.exf; bufs = si.bufs, boundary = si.boundary)
+    first_step = MITICE_FIRST[]
+    # the first step keeps the ice before the step, after the dynamics and before the thermodynamics (host copies)
+    snap() = (HEFF = Array(si.ice.HEFF), AREA = Array(si.ice.AREA), HSNOW = Array(si.ice.HSNOW),
+              TICES = Array(si.ice.TICES), uIce = Array(si.ice.uIce), vIce = Array(si.ice.vIce))
+    stages = Dict{Symbol, Any}()
+    first_step && (stages[:pre] = snap())
+    passes = seaice_step!(si.ice, si.forcing, si.out, si.grid, p, pd, si.exf; bufs = si.bufs, boundary = si.boundary,
+                          after_dynamics = first_step ? (_ -> (stages[:dyn] = snap())) : nothing,
+                          before_thermodynamics = first_step ? (() -> (stages[:mid] = snap())) : nothing)
     si.last_passes = passes
     write_mitgcm_ice_fields!(si)
     MITICE_STEP_CALLS[] += 1
-    MITICE_FIRST[] && (MITICE_FIRST[] = false; report_first_mitgcm_step(si, cm, Δt))
+    first_step && (MITICE_FIRST[] = false; report_first_mitgcm_step(si, cm, Δt; p, stages))
     return nothing
 end
 
-function report_first_mitgcm_step(si, cm, Δt)
+function report_first_mitgcm_step(si, cm, Δt; p = nothing, stages = Dict{Symbol, Any}())
     j = si.j0+1:si.j0+si.Ny
     H(A) = Array(A)[:, j]
     wet = H(si.grid.adv.maskC) .> 0
@@ -461,6 +469,39 @@ function report_first_mitgcm_step(si, cm, Δt)
     kx = findall(ow)[argmax(Qnet[ow])]
     @info @sprintf("MITgcm ice, first step, the largest open-water Qnet %.0f W/m² at (%d, %d): SST %.2f °C, S %.2f, air %.1f K, q %.2e, wind (%.1f, %.1f), ocean (%.2f, %.2f), SW %.0f, LW %.0f, Qsw %.0f",
                    Qnet[kx], Tuple(kx)..., θ[kx], H(si.forcing.S)[kx], Ta[kx], qa[kx], uw[kx], vw[kx], uV[kx], vV[kx], sw[kx], lw[kx], qs[kx])
+    if haskey(stages, :mid) && p !== nothing
+        pre, dyn, mid = stages[:pre], stages[:dyn], stages[:mid]
+        Jr(X) = X[:, j]
+        wetf = Array(si.grid.adv.maskC) .> 0
+        ice_free_pre = wet .& (Jr(pre.AREA) .< 0.01)
+        hp = Jr(pre.HEFF)
+        @info @sprintf("MITgcm ice, first step, before it: %d wet cells with AREA < 0.01 hold HEFF > 0 (max %.2e m), %d hold snow; HEFF > 1 mm in %d cells with SST > 2 °C",
+                       count(ice_free_pre .& (hp .> 0)), maximum(hp[ice_free_pre]; init = 0.0),
+                       count(ice_free_pre .& (Jr(pre.HSNOW) .> 0)), count(wet .& (hp .> 1e-3) .& (θ .> 2)))
+        @info @sprintf("MITgcm ice, first step, after the dynamics: max |uIce| %.3f, |vIce| %.3f m/s (before: %.3f, %.3f)",
+                       maximum(abs.(dyn.uIce[wetf])), maximum(abs.(dyn.vIce[wetf])),
+                       maximum(abs.(pre.uIce[wetf])), maximum(abs.(pre.vIce[wetf])))
+        dH = Jr(mid.HEFF) .- hp
+        @info @sprintf("MITgcm ice, first step, the advection: HEFF change %.2e to %.2e m, %d cells change by more than 1 mm; HEFF < 0 in %d cells (min %.2e)",
+                       extrema(dH[wet])..., count(wet .& (abs.(dH) .> 1e-3)), count(wet .& (Jr(mid.HEFF) .< 0)),
+                       minimum(Jr(mid.HEFF)[wet]))
+        # the worst open-water cell's thermodynamics again, on the host, from the state the kernel saw
+        K = CartesianIndex(kx[1], kx[2] + si.j0)
+        Nx = size(mid.uIce, 1)
+        ui = 0.5 * (mid.uIce[K] + mid.uIce[mod1(K[1] + 1, Nx), K[2]])
+        vi = 0.5 * (mid.vIce[K] + mid.vIce[K[1], K[2] + 1])
+        ow1 = exf_open_water(θ[kx], Ta[kx], qa[kx], ur[kx], vr[kx], sw[kx], lw[kx], si.exf)
+        atm = (Ta = Ta[kx], qa = qa[kx], u = uw[kx], v = vw[kx], swdown = sw[kx], lwdown = lw[kx], precip = pr[kx],
+               runoff = si.forcing.runoff)
+        rr = reg_ridge(mid.HEFF[K], mid.AREA[K], mid.HSNOW[K], mid.TICES[K], p)
+        t = thermodynamic_step(mid.HEFF[K], mid.AREA[K], mid.HSNOW[K], mid.TICES[K], θ[kx], H(si.forcing.S)[kx],
+                               ui, vi, atm, ow1, 1.0, p)
+        QI = p.ρ_ice * p.L_fusion
+        @info @sprintf("MITgcm ice, first step, that cell: HEFF %.3e -> %.3e -> %.3e m (before, after advection, after), AREA %.3e -> %.3e -> %.3e, snow %.3e -> %.3e; EXF Qnet %.0f",
+                       pre.HEFF[K], mid.HEFF[K], t.HEFF, pre.AREA[K], mid.AREA[K], t.AREA, pre.HSNOW[K], mid.HSNOW[K], ow1.Qnet)
+        @info @sprintf("MITgcm ice, first step, that cell on the host: Qnet %.0f W/m² (the kernel's %.0f); reg_ridge removes %.3e m ice, %.3e m snow; per step (W/m²): ocean %.0f, air on cover %.0f, air on open %.0f, the ocean's heat %.0f",
+                       t.Qnet, Qnet[kx], -rr.dH_neg, -rr.dS_neg, t.SIdHbOCN * QI, t.SIdHbATC * QI, t.SIdHbATO * QI, t.SIaQbOCN * QI)
+    end
     abs(m(Qnet, ow)) < 1500 || error("the open-water Qnet is not plausible: mean $(m(Qnet, ow)) W/m²")
     # open water: the stress must push the ocean with the wind
     open = wet .& (A .< 0.01) .& (abs.(uw) .> 3)
