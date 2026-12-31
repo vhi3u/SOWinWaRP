@@ -502,7 +502,14 @@ function report_first_mitgcm_step(si, cm, Δt; p = nothing, stages = Dict{Symbol
         @info @sprintf("MITgcm ice, first step, that cell on the host: Qnet %.0f W/m² (the kernel's %.0f); reg_ridge removes %.3e m ice, %.3e m snow; per step (W/m²): ocean %.0f, air on cover %.0f, air on open %.0f, the ocean's heat %.0f",
                        t.Qnet, Qnet[kx], -rr.dH_neg, -rr.dS_neg, t.SIdHbOCN * QI, t.SIdHbATC * QI, t.SIdHbATO * QI, t.SIaQbOCN * QI)
     end
-    abs(m(Qnet, ow)) < 1500 || error("the open-water Qnet is not plausible: mean $(m(Qnet, ow)) W/m²")
+    # B-SOSE's 5-day ice holds a mm film over nearly all open water (tools/inspect_bsose_ice_start.jl), which the
+    # ocean melts in the first step: thousands of W/m² for a 66 s step, yet hundredths of a degree. So the checks are
+    # EXF's open-water flux (the forcing's signs) and the top cell's temperature change, not the port's Qnet.
+    abs(g(x -> x.Qnet)) < 1500 || error("EXF's open-water Qnet is not plausible: mean $(g(x -> x.Qnet)) W/m²")
+    dT = Qnet[wet] .* Δt ./ (si.ρ₀ * si.c * si.Δz)
+    @info @sprintf("MITgcm ice, first step: the top cell's temperature change from Qnet %.3f to %.3f K (mean %.4f)",
+                   -maximum(dT), -minimum(dT), -sum(dT) / length(dT))
+    maximum(abs, dT) < 0.5 || error("the first step changes the top cell's temperature by up to $(maximum(abs, dT)) K")
     # open water: the stress must push the ocean with the wind
     open = wet .& (A .< 0.01) .& (abs.(uw) .> 3)
     if count(open) > 10
