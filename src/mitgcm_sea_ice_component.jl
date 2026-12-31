@@ -448,6 +448,19 @@ function report_first_mitgcm_step(si, cm, Δt)
     m(x, k) = count(k) > 0 ? sum(x[k]) / count(k) : NaN
     @info @sprintf("MITgcm ice, first step: mean Qnet over open water %.0f W/m² (%d cells), under ice %.0f W/m² (%d cells); mean SW %.0f, LW %.0f",
                    m(Qnet, ow), count(ow), m(Qnet, iced), count(iced), m(sw, wet), m(lw, wet))
+    # the open-water terms, EXF's bulk formula again on the host from the same inputs: which one is off
+    vw, uV, vV = H(si.forcing.vwind), H(si.forcing.uVel), H(si.forcing.vVel)
+    ur, vr, qs = H(si.bufs.urel), H(si.bufs.vrel), H(si.out.Qsw)
+    r = [exf_open_water(θ[k], Ta[k], qa[k], ur[k], vr[k], sw[k], lw[k], si.exf) for k in findall(ow)]
+    g(f) = sum(f, r) / max(length(r), 1)
+    ws, wr = hypot.(uw, vw), hypot.(ur, vr)
+    @info @sprintf("MITgcm ice, first step, open water: |wind| mean %.1f max %.1f m/s, |wind - ocean| mean %.1f max %.1f, |u_ocean| max %.2f, |v_ocean| max %.2f",
+                   m(ws, ow), maximum(ws[ow]), m(wr, ow), maximum(wr[ow]), maximum(abs.(uV[wet])), maximum(abs.(vV[wet])))
+    @info @sprintf("MITgcm ice, first step, open water (EXF again, + down for hs, hl): hs %.0f, hl %.0f, lwflux %.0f, swflux %.0f, Qnet %.0f W/m² (the port's: %.0f), τ %.3f N/m²",
+                   g(x -> x.hs), g(x -> x.hl), g(x -> x.lwflux), g(x -> x.Qsw), g(x -> x.Qnet), m(Qnet, ow), g(x -> hypot(x.τx, x.τy)))
+    kx = findall(ow)[argmax(Qnet[ow])]
+    @info @sprintf("MITgcm ice, first step, the largest open-water Qnet %.0f W/m² at (%d, %d): SST %.2f °C, S %.2f, air %.1f K, q %.2e, wind (%.1f, %.1f), ocean (%.2f, %.2f), SW %.0f, LW %.0f, Qsw %.0f",
+                   Qnet[kx], Tuple(kx)..., θ[kx], H(si.forcing.S)[kx], Ta[kx], qa[kx], uw[kx], vw[kx], uV[kx], vV[kx], sw[kx], lw[kx], qs[kx])
     abs(m(Qnet, ow)) < 1500 || error("the open-water Qnet is not plausible: mean $(m(Qnet, ow)) W/m²")
     # open water: the stress must push the ocean with the wind
     open = wet .& (A .< 0.01) .& (abs.(uw) .> 3)
