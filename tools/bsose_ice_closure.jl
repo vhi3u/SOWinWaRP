@@ -27,11 +27,18 @@
 #     resid(corr)    dV - conv - thermo(corr): what the ice itself loses without fresh water (snow aside)
 # Whether the offset IS uniform: its mean by latitude band, and a map of oceFWflx - SIatmFW averaged over each
 # cell's ice-free records.
+# WHERE THE SINK IS. (1) The cap: per record the area of cells at SIheff >= CAP - TOL (B-SOSE's 3 m ceiling), and a
+# regression of the residual rate (km³/day) on that area: its correlation, and the cut in m/day per capped cell it
+# implies, against the same with the ice-covered area (a residual that scales with the pack, not the cap, follows that).
+# (2) A coastal strip (wet cells within COAST_CELLS of land, zonally periodic) against the open pack, each closed with the
+# centred SIuheff/SIvheff across the strip's edge (an overestimate of what enters thick ice, so the strip's residual
+# is a LOWER bound on its sink if ice drifts onshore): resid(coast) + resid(pack) = resid.
 # PRINTS the budget by month, by season (Mar-Sep growth, Oct-Feb melt) and in all, and the residual as a share of
 #        thermo.
 # WRITES plots/bsose/bsose_ice_closure_<years>.png: cumulative dV, conv + thermo, and the residual; monthly bars.
 #        plots/bsose/bsose_ice_closure_offset_<years>.png: the ice-free cells' oceFWflx - SIatmFW, m of water a year.
-# ENV: SOUTH_OF (-50), OUTDIR (plots/bsose), BSOSE_DIR.
+#        plots/bsose/bsose_ice_closure_where_<years>.png: residual rate against capped area; coast and pack, cumulative.
+# ENV: SOUTH_OF (-50), CAP (3.0), TOL (0.01), COAST_CELLS (3), OUTDIR (plots/bsose), BSOSE_DIR.
 # ==============================================================================================
 
 using NCDatasets, CairoMakie, Dates, Printf, Statistics
@@ -42,6 +49,9 @@ YEARS = isempty(ARGS) ? [2014] : parse.(Int, ARGS)
 SOUTH_OF  = parse(Float64, get(ENV, "SOUTH_OF", "-50"))
 OUTDIR    = get(ENV, "OUTDIR", joinpath("plots", "bsose"))
 BSOSE_DIR = get(ENV, "BSOSE_DIR", "/storage/scratch1/1/vnguyen480/SOWinWaRP/data")
+CAP         = parse(Float64, get(ENV, "CAP", "3.0"))
+TOL         = parse(Float64, get(ENV, "TOL", "0.01"))
+COAST_CELLS = parse(Int, get(ENV, "COAST_CELLS", "3"))
 const RHO_ICE, RHO_SNOW = 910.0, 330.0
 const R = 6.371e6
 const KM3 = 1e9
@@ -70,6 +80,29 @@ yf(J) = J <= 1 ? yc[1] - (yc[2] - yc[1]) / 2 : J > length(yc) ? yc[end] + (yc[en
 rA = [R^2 * dλ * (sind(yf(J + 1)) - sind(yf(J))) for J in Js]
 dxN = R * cosd(yf(Jn + 1)) * dλ                                   # the northern line: the south face of row Jn+1
 area_sum(A) = sum(A[i, j] * rA[j] for j in axes(A, 2), i in axes(A, 1) if wet[i, j])
+dyG(J) = R * deg2rad(yf(J + 1) - yf(J))
+dxG(J) = R * cosd(yf(J)) * dλ                                     # the south face of row J
+
+# the coastal strip: wet cells within COAST_CELLS of land (east-west periodic, rows clipped)
+NI, NJ = size(wet)
+function coastal_strip(wet::BitMatrix, nc::Int)
+    NI, NJ = size(wet); c = falses(NI, NJ)
+    for j in 1:NJ, i in 1:NI
+        wet[i, j] || continue
+        c[i, j] = any(!wet[mod1(i + di, NI), jj] for di in -nc:nc, jj in max(1, j - nc):min(NJ, j + nc))
+    end
+    c
+end
+coast = coastal_strip(BitMatrix(wet), COAST_CELLS)
+pack = wet .& .!coast
+# the faces between strip and pack: (i, j, sign, length), sign + when the flux (east / north +) enters the strip
+fu = [(i, j, coast[i, j] ? 1.0 : -1.0, dyG(j)) for j in 1:NJ, i in 1:NI
+      if wet[i, j] && wet[mod1(i - 1, NI), j] && coast[i, j] != coast[mod1(i - 1, NI), j]]
+fv = [(i, j, coast[i, j] ? 1.0 : -1.0, dxG(j)) for j in 2:NJ, i in 1:NI
+      if wet[i, j] && wet[i, j - 1] && coast[i, j] != coast[i, j - 1]]
+csum(A, m) = sum(A[i, j] * rA[j] for j in axes(A, 2), i in axes(A, 1) if m[i, j])
+@info @sprintf("coastal strip (%d cells of land): %.3g million km², pack %.3g million km²; %d + %d faces between them",
+               COAST_CELLS, csum(ones(NI, NJ), coast) / 1e12, csum(ones(NI, NJ), pack) / 1e12, length(fu), length(fv))
 @info @sprintf("B-SOSE south of %.2fS: %d rows (to %.2fS), %.3g million km² wet; northern line at %.2fS",
                -SOUTH_OF, length(Js), -yc[Jn], sum(rA[j] for i in axes(wet, 1), j in axes(wet, 2) if wet[i, j]) / 1e12, -yf(Jn + 1))
 
@@ -77,6 +110,8 @@ area_sum(A) = sum(A[i, j] * rA[j] for j in axes(A, 2), i in axes(A, 1) if wet[i,
 st = DateTime[]; Vi = Float64[]; Vs = Float64[]; Q = Float64[]; Fw = Float64[]
 Ffree = Float64[]; Afree = Float64[]; Fice = Float64[]; Aice = Float64[]   # kg/s and m², ice-free and ice-covered cells
 osum = zeros(size(wet)); ocnt = zeros(Int, size(wet))                      # per cell, over its ice-free records
+VC = Float64[]; FC = Float64[]; QC = Float64[]                              # strip: ice + snow m³, fresh water kg/s, m³/s in
+Acap = Float64[]; AcapC = Float64[]                                         # capped area, all and in the strip, m²
 snow_ok = true
 for y in YEARS
     dh, dv, dfo, dfa = NCDataset(bfile("SIheff", y)), NCDataset(bfile("SIvheff", y)), NCDataset(bfile("oceFWflx", y)),
@@ -84,21 +119,28 @@ for y in YEARS
     ps = bfind("SIhsnow", y)
     ds = isempty(ps) ? nothing : NCDataset(ps)
     ds === nothing && (@warn "no 5-day SIhsnow for $y: the snow is left out of dV"; global snow_ok = false)
+    du = NCDataset(bfile("SIuheff", y)); U = pick(du, ("SIuheff", "SIUHEFF"))
     H = pick(dh, ("SIheff", "SIHeff", "SIHEFF")); V = pick(dv, ("SIvheff", "SIVHEFF"))
     Fo = pick(dfo, ("oceFWflx", "OCEFWFLX")); Fa = pick(dfa, ("SIatmFW", "SIATMFW"))
     S = ds === nothing ? nothing : pick(ds, ("SIhsnow", "SIHSNOW"))
     t = DateTime.(dh["time"][:])
-    for d in (dv, dfo, dfa, ds)
+    for d in (du, dv, dfo, dfa, ds)
         d === nothing || DateTime.(d["time"][:]) == t || error("B-SOSE $y: 5-day files hold different records")
     end
     for n in eachindex(t)
         push!(st, t[n] - Hour(60))                                  # the 5-day mean's centre
         Hn = z(g(H[:, Js, n]))
         push!(Vi, area_sum(Hn))
-        push!(Vs, S === nothing ? 0.0 : area_sum(z(g(S[:, Js, n]))) * RHO_SNOW / RHO_ICE)
+        Sn = S === nothing ? zeros(NI, NJ) : z(g(S[:, Js, n])) .* (RHO_SNOW / RHO_ICE)
+        push!(Vs, area_sum(Sn))
+        push!(VC, csum(Hn .+ Sn, coast))
+        capped = wet .& (Hn .>= CAP - TOL)
+        push!(Acap, csum(ones(NI, NJ), capped)); push!(AcapC, csum(ones(NI, NJ), capped .& coast))
+        Un = z(g(U[:, Js, n])); Vn = z(g(V[:, Js, n]))
+        push!(QC, sum(sg * Un[i, j] * l for (i, j, sg, l) in fu; init = 0.0) + sum(sg * Vn[i, j] * l for (i, j, sg, l) in fv; init = 0.0))
         push!(Q, -sum(z(g(V[:, Jn + 1, n]))) * dxN)                 # m³/s carried south, into the region
         D = z(g(Fo[:, Js, n])) .- z(g(Fa[:, Js, n]))
-        push!(Fw, area_sum(D))
+        push!(Fw, area_sum(D)); push!(FC, csum(D, coast))
         free = wet .& (Hn .== 0)
         ff = af = fi = ai = 0.0
         for j in axes(D, 2), i in axes(D, 1)
@@ -113,13 +155,14 @@ for y in YEARS
         osum .+= ifelse.(free, D, 0.0); ocnt .+= free
         GC.gc(false)
     end
-    close(dh); close(dv); close(dfo); close(dfa); ds === nothing || close(ds)
+    close(du); close(dh); close(dv); close(dfo); close(dfa); ds === nothing || close(ds)
     @info "$y: $(length(t)) records"
 end
 
 # ── between record centres ───────────────────────────────────────────────────────────────────
 mid = DateTime[]; dVi = Float64[]; dVs = Float64[]; cv = Float64[]; th = Float64[]
 thf = Float64[]; thc = Float64[]; offr = Float64[]                          # thermo(free), thermo(corr), offset kg/m²/s
+dVC = Float64[]; thC = Float64[]; qC = Float64[]; capm = Float64[]; capCm = Float64[]; icem = Float64[]; Δd = Float64[]
 orate(n) = Afree[n] > 0 ? Ffree[n] / Afree[n] : 0.0
 for n in 2:length(st)
     Δs = Dates.value(st[n] - st[n-1]) / 1000
@@ -131,9 +174,15 @@ for n in 2:length(st)
     push!(thf, -(Ffree[n] + Ffree[n-1]) / 2 * Δs / RHO_ICE / KM3)
     push!(thc, -((Fice[n] - orate(n) * Aice[n]) + (Fice[n-1] - orate(n-1) * Aice[n-1])) / 2 * Δs / RHO_ICE / KM3)
     push!(offr, (orate(n) + orate(n-1)) / 2)
+    push!(dVC, (VC[n] - VC[n-1]) / KM3); push!(thC, -(FC[n] + FC[n-1]) / 2 * Δs / RHO_ICE / KM3)
+    push!(qC, (QC[n] + QC[n-1]) / 2 * Δs / KM3)
+    push!(capm, (Acap[n] + Acap[n-1]) / 2 / 1e6); push!(capCm, (AcapC[n] + AcapC[n-1]) / 2 / 1e6)   # km²
+    push!(icem, (Aice[n] + Aice[n-1]) / 2 / 1e6); push!(Δd, Δs / 86400)
 end
 res = dVi .+ dVs .- cv .- th
 resc = dVi .+ dVs .- cv .- thc
+resC = dVC .- qC .- thC                                            # the strip
+resP = res .- resC                                                 # the pack: dV - conv(50S) + qC - thermo, the rest
 const MYR = 365.25 * 86400 / 1000                                  # kg/m²/s -> m of fresh water a year
 
 # ── tables ───────────────────────────────────────────────────────────────────────────────────
@@ -210,3 +259,50 @@ ax3 = Axis(fig2[1, 1]; xlabel = "longitude", ylabel = "latitude", aspect = DataA
 hm = heatmap!(ax3, xc, yc[Js], omap; colormap = :balance, colorrange = (-L2, L2), nan_color = :grey80)
 Colorbar(fig2[1, 2], hm; label = "m/yr (+ into the ocean)")
 out2 = joinpath(OUTDIR, "bsose_ice_closure_offset_$(join(YEARS, "-")).png"); save(out2, fig2); @info "wrote $out2"
+
+# ── where the sink is ────────────────────────────────────────────────────────────────────────
+println("\n", rule, "\nWHERE THE SINK IS: the cap (cells at SIheff >= $(CAP - TOL) m) and the coastal strip ($COAST_CELLS cells of land)\n",
+        "  km³ of ice equivalent; in(coast): ice carried into the strip (centred SIuheff/SIvheff); resid(coast) = dV - in - thermo\n", rule)
+println("  month    | capped km²  in strip |  dV coast  in(coast)  thermo coast  resid coast | resid pack | resid all")
+for ym in months
+    k = findall(d -> (year(d), month(d)) == ym, mid)
+    @printf("  %4d-%02d  | %10.0f %9.0f | %9.0f %10.0f %13.0f %12.0f | %10.0f | %9.0f\n", ym..., mean(capm[k]), mean(capCm[k]),
+            sum(dVC[k]), sum(qC[k]), sum(thC[k]), sum(resC[k]), sum(resP[k]), sum(res[k]))
+end
+for (name, sel) in (("growth Mar-Sep", d -> 3 <= month(d) <= 9), ("melt Oct-Feb", d -> !(3 <= month(d) <= 9)), ("all", d -> true))
+    k = findall(sel, mid)
+    @printf("  %-15s| %9.0f %9.0f | %9.0f %10.0f %13.0f %12.0f | %10.0f | %9.0f\n", name, mean(capm[k]), mean(capCm[k]),
+            sum(dVC[k]), sum(qC[k]), sum(thC[k]), sum(resC[k]), sum(resP[k]), sum(res[k]))
+end
+let aC = csum(ones(NI, NJ), coast) / 1e6, aP = csum(ones(NI, NJ), pack) / 1e6, yrs = sum(Δd) / 365.25
+    @printf("  per unit area, m of ice a year: coast %.3f, pack %.3f (the strip is %.1f %% of the area)\n",
+            sum(resC) * 1e3 / aC / yrs, sum(resP) * 1e3 / aP / yrs, 100aC / (aC + aP))
+end
+
+# regressions of the residual rate (km³/day) on the capped area and on the ice-covered area (km²)
+rate = res ./ Δd
+fit(X, y) = X \ y
+cor_(a, b) = (std(a) > 0 && std(b) > 0) ? cor(a, b) : NaN
+bc = fit(hcat(capm, ones(length(capm))), rate); bi = fit(hcat(icem, ones(length(icem))), rate)
+b2 = fit(hcat(capm, icem, ones(length(capm))), rate)
+println("\n  the residual rate (km³/day) regressed on area (km²); slope × 1000 = m of ice a day per km² of that area:")
+@printf("    capped area:       r = %6.3f, slope %9.3e (%7.3f m/day per capped cell), intercept %7.2f km³/day\n",
+        cor_(capm, rate), bc[1], bc[1] * 1e3, bc[2])
+@printf("    ice-covered area:  r = %6.3f, slope %9.3e (%7.4f m/day), intercept %7.2f km³/day\n",
+        cor_(icem, rate), bi[1], bi[1] * 1e3, bi[2])
+@printf("    both:              capped %9.3e (%7.3f m/day), ice-covered %9.3e (%7.4f m/day), intercept %7.2f\n",
+        b2[1], b2[1] * 1e3, b2[2], b2[2] * 1e3, b2[3])
+@printf("  all of the residual in the capped cells would be a cut of %.3f m of ice a day in each (mean capped area %.0f km²)\n",
+        sum(res) * 1e3 / max(sum(capm .* Δd), 1e-9), mean(capm))
+println()
+
+fig3 = Figure(size = (1400, 600), fontsize = 13)
+Label(fig3[0, 1:2], "B-SOSE i156 south of $(-SOUTH_OF)S: where the ice goes without fresh water"; font = :bold, fontsize = 15)
+ax4 = Axis(fig3[1, 1]; xlabel = "capped area (SIheff ≥ $(CAP - TOL) m), km²", ylabel = "residual, km³ of ice a day",
+           title = @sprintf("5-day intervals: r = %.2f", cor_(capm, rate)))
+scatter!(ax4, capm, rate; color = month.(mid), colormap = :phase, markersize = 7)
+ax5 = Axis(fig3[1, 2]; xlabel = "days since $(Date(mid[1]))", ylabel = "km³ of ice, cumulative",
+           title = "residual: coastal strip ($COAST_CELLS cells) and pack")
+lines!(ax5, days, cumsum(resC); color = :firebrick, label = "coast"); lines!(ax5, days, cumsum(resP); color = :steelblue, label = "pack")
+lines!(ax5, days, cumsum(res); color = :black, label = "all"); hlines!(ax5, [0]; color = :grey60); axislegend(ax5; position = :lb)
+out3 = joinpath(OUTDIR, "bsose_ice_closure_where_$(join(YEARS, "-")).png"); save(out3, fig3); @info "wrote $out3"
