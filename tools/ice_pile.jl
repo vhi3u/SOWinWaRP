@@ -16,8 +16,11 @@
 #   every 10 days: the run's max HEFF, its cell (lon, lat, coastal?), ℵ, ice speed there, B-SOSE's HEFF in that cell;
 #                  cells above THICK m in the run and in B-SOSE; B-SOSE's own max HEFF in the box
 #   the TOP cells by the run's time-max HEFF (one per 3x3 neighbourhood), each with B-SOSE's time-max in that cell
-# WRITES (OUTDIR, default plots/<RUN>/): <RUN>_ice_pile.png, time-max HEFF maps, run and B-SOSE
-# ENV: DIR, OUTDIR, BSOSE_DIR, THICK (5, m), TOP (15)
+#   with a HEFF cap (bsose_mitice): the cap's cut from <RUN>_mitice_fluxes.nc's EmPmR, total, by month, the largest
+#                  days, the TOP cells, and how much of it falls in B-SOSE's cells at its 3 m cap
+# WRITES (OUTDIR, default plots/<RUN>/): <RUN>_ice_pile.png, time-max HEFF maps, run and B-SOSE;
+#                  <RUN>_cap_cut.png, the run's total cut over B-SOSE's fraction of records at its cap
+# ENV: DIR, OUTDIR, BSOSE_DIR, THICK (5, m), TOP (15), EMPMR_CUT (2e-3 kg/m²/s)
 # ==============================================================================================
 
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
@@ -155,3 +158,80 @@ for (c, (X, t)) in enumerate(((Hm, "run (daily)"), (Bmax, "B-SOSE (5-day)")))
 end
 Colorbar(fig[1, 3], hm; label = "m")
 out = joinpath(OUTDIR, "$(RUN)_ice_pile.png"); save(out, fig); @info "wrote $out"
+
+# ── the HEFF cap's cut (runs with heff_max, cap_heat = false: bsose_mitice since b39899e) ──────────────────────────
+# The cut goes to the ocean as fresh water in MITgcm's EmPmR (kg/m²/s, + out of the ocean), in <RUN>_mitice_fluxes.nc
+# as daily means; the run writes no cut field. A cut of ~3 m of ice a day is EmPmR ≈ -0.03; melt, precipitation and
+# runoff stay above ~-1e-3. Cells below -EMPMR_CUT (default 2e-3, ~19 cm of ice a day) count as cut, the whole of
+# -EmPmR as the cut (ice m = -EmPmR · 86400 / 910): an estimate, a slight overcount. Against B-SOSE's cells at its
+# 3 m cap (SIheff >= 2.99 m) over the same 5-day records.
+let fpath = run_file(RUN, "mitice_fluxes"; dir = DIR)
+    if !isfile(fpath)
+        @info "no $fpath: no cap cut to map"
+    else
+        EMPMR_CUT = parse(Float64, get(ENV, "EMPMR_CUT", "2e-3"))
+        fd = NCDataset(fpath)
+        v = fd["EmPmR"]; E = z(g(ndims(v) == 4 ? v[:, :, 1, :] : v[:, :, :]))
+        ft = g(fd["time"][:]); fstart = DateTime(fd.attrib["start_date"])
+        close(fd)
+        size(E, 1) == Nx && size(E, 2) == Ny || error("EmPmR $(size(E)) is not on the sea-ice file's $Nx x $Ny cells")
+        fdays = [fstart + Millisecond(round(Int, 1000t)) for t in ft]; Nf = length(fdays)
+        E[land, :] .= 0
+        C = ifelse.(E .< -EMPMR_CUT, -E .* 86400 ./ 910, 0.0)              # m of ice cut in each daily window
+        # cell areas on B-SOSE's grid: 1/6° columns, rows from the centres' spacing
+        R = 6370e3; dλ = deg2rad(λ[2] - λ[1])
+        dφ = [deg2rad(j == 1 ? φ[2] - φ[1] : j == Ny ? φ[Ny] - φ[Ny-1] : (φ[j+1] - φ[j-1]) / 2) for j in 1:Ny]
+        area = [R^2 * dλ * cosd(φ[j]) * dφ[j] for i in 1:Nx, j in 1:Ny]
+        vol = [sum(@view(C[:, :, n]) .* area) / 1e9 for n in 1:Nf]           # km³ a day
+        ncut = [count(>(0), @view C[:, :, n]) for n in 1:Nf]
+        Ctot = dropdims(sum(C; dims = 3); dims = 3); ndays = dropdims(count(>(0), C; dims = 3); dims = 3)
+        bcap = [mean(z(BH[n])[i, j] >= 2.99 for n in used) for i in 1:Nx, j in 1:Ny]
+        near = [any(bcap[clamp(i + a, 1, Nx), clamp(j + b, 1, Ny)] > 0 for a in -1:1, b in -1:1) for i in 1:Nx, j in 1:Ny]
+        V = sum(vol)
+        V == 0 && (@info "no cell below EmPmR -$(EMPMR_CUT) kg/m²/s: no cap cut"; return)
+        println("\n", bar, "\nTHE HEFF CAP'S CUT, $RUN: cells with daily EmPmR < -$(EMPMR_CUT) kg/m²/s, ice m = -EmPmR·86400/910\n", bar)
+        @printf("  total %.1f km³ of ice (%.0f Gt of fresh water) over %d days, %s to %s; in %d cells (%d coastal), cut on %d days\n",
+                V, V * 0.91, Nf, Date(fdays[1]), Date(fdays[end]), count(>(0), Ctot), count((Ctot .> 0) .& coastal), count(>(0), ncut))
+        @printf("  of it: %.0f %% in cells B-SOSE holds at its cap, %.0f %% within one cell of them; B-SOSE cells ever at the cap: %d\n",
+                100 * sum((Ctot .* area)[bcap .> 0]) / 1e9 / V, 100 * sum((Ctot .* area)[near]) / 1e9 / V, count(>(0), bcap))
+        println("\n  month   | cut km³ | days cut | max cells in a day")
+        for ym in unique(yearmonth.(fdays))
+            k = findall(d -> yearmonth(d) == ym, fdays)
+            @printf("  %4d-%02d | %7.1f | %8d | %18d\n", ym..., sum(vol[k]), count(>(0), ncut[k]), maximum(ncut[k]))
+        end
+        println("\n  the 10 largest days: cells cut, and the ice speed in them (the sea-ice snapshot nearest the window's end)")
+        for n in first(sortperm(vol; rev = true), 10)
+            ncut[n] == 0 && break
+            s = argmin(abs.(days .- fdays[n])); m = @view(C[:, :, n]) .> 0
+            @printf("  %-10s %6.2f km³ in %4d cells | |u| mean %.2f, max %.2f m/s\n", Date(fdays[n]), vol[n], ncut[n],
+                    mean(speed[:, :, s][m]), maximum(speed[:, :, s][m]))
+        end
+        println("\n  TOP $TOP cells by total cut (one per 3x3 neighbourhood)")
+        @printf("  %-24s %4s %4s | %8s %6s | %12s\n", "cell", "i", "j", "cut (m)", "days", "B-SOSE at cap")
+        taken = falses(Nx, Ny); shown = 0
+        for k in sortperm(vec(Ctot); rev = true)
+            shown >= TOP && break
+            i, j = Tuple(CartesianIndices(Ctot)[k])
+            Ctot[i, j] == 0 && break
+            taken[i, j] && continue
+            taken[max(1, i - 1):min(Nx, i + 1), max(1, j - 1):min(Ny, j + 1)] .= true
+            @printf("  %s %4d %4d | %8.1f %6d | %11.0f%%\n", cell(i, j), i, j, Ctot[i, j], ndays[i, j], 100 * bcap[i, j])
+            shown += 1
+        end
+        println()
+        Cm = log10.(max.(Ctot, 1e-3)); Cm[land] .= NaN                      # no cut: 1e-3 m, below the range (white)
+        Bm = copy(bcap); Bm[land] .= NaN; Bm[(bcap .== 0) .& .!land] .= -1
+        fig = Figure(size = (1400, 1000), fontsize = 13)
+        Label(fig[0, 1:2], @sprintf("%s: the HEFF cap's cut against B-SOSE's cells at its 3 m cap, %s to %s", RUN, Date(fdays[1]), Date(fdays[end]));
+              font = :bold, fontsize = 15)
+        ax1 = Axis(fig[1, 1]; title = @sprintf("run: total ice cut (m, log10), %.0f km³", V), ylabel = "latitude")
+        h1 = heatmap!(ax1, λ, φ, Cm; colormap = :inferno, colorrange = (-1, max(0.5, maximum(filter(isfinite, Cm)))),
+                      lowclip = :white, nan_color = :grey70)
+        Colorbar(fig[1, 2], h1; label = "log10 m of ice")
+        ax2 = Axis(fig[2, 1]; title = "B-SOSE: fraction of the 5-day records at SIheff >= 2.99 m", xlabel = "longitude (°E)", ylabel = "latitude")
+        h2 = heatmap!(ax2, λ, φ, Bm; colormap = :plasma, colorrange = (1 / length(used), 1), lowclip = :white, nan_color = :grey70)
+        Colorbar(fig[2, 2], h2; label = "fraction")
+        linkaxes!(ax1, ax2)
+        out = joinpath(OUTDIR, "$(RUN)_cap_cut.png"); save(out, fig); @info "wrote $out"
+    end
+end
