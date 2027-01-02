@@ -40,7 +40,8 @@
 # and run/B-SOSE against longitude over the whole record, in LON_BIN-degree bins; an inflow face that feeds in eddy-free
 # water shows as a ratio climbing from the west edge and levelling off), OUTDIR/<RUN>_eke_fast_slow.png (FAST AND SLOW:
 # per cell, a centred running mean of the 5-day η anomaly over SPLIT_DAYS (30: ±3 windows, 35 days) is the SLOW part,
-# the rest the FAST part; each gets its own geostrophic EKE, by band and season. The slow part is the mesoscale; the
+# the rest the FAST part; each gets its own geostrophic EKE, by band, season and longitude (LON_BANDS, LON_BIN: a fast
+# deficit even in longitude is basin-scale, one that recovers eastward is carried in through the west face). The slow part is the mesoscale; the
 # fast part is mostly wind-driven, largely barotropic SSH variability (weeks), which open faces and relaxation can
 # damp. The two EKEs need not add to the total (their cross term); the running mean is one-sided in the first and
 # last 15 days, so those windows' split is rougher). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
@@ -67,8 +68,19 @@ const OUTDIR    = get(ENV, "OUTDIR", "plots")
 const IB        = get(ENV, "IB", "1") != "0"
 const RUN_IB    = get(ENV, "RUN_IB", "auto")
 RUN_IB in ("auto", "1", "0") || error("RUN_IB must be auto, 1 or 0")
-"Does the run's η carry the inverse barometer? Its writer names the ERA5 pressure forcing in the boundaries attribute."
-run_has_ib(ds) = RUN_IB == "auto" ? occursin("ERA5 sea-level pressure", string(get(ds.attrib, "boundaries", ""))) : RUN_IB == "1"
+"""
+Does the run's η carry the inverse barometer? Its writer names the ERA5 pressure forcing in the boundaries attribute;
+runs whose writer has none (bsose_num, bsose_mwe, bsose_mitice, mitice_del) are judged by their setup script (the
+file's "setup" attribute): forced with pressure if it passes `pressure = :mean_sea_level_pressure` to ERA5.
+"""
+function run_has_ib(ds)
+    RUN_IB == "auto" || return RUN_IB == "1"
+    occursin("ERA5 sea-level pressure", string(get(ds.attrib, "boundaries", ""))) && return true
+    setup = string(get(ds.attrib, "setup", ""))
+    path = joinpath(@__DIR__, "..", setup)
+    (isempty(setup) || !isfile(path)) && return false
+    return occursin("pressure = :mean_sea_level_pressure", read(path, String))
+end
 const SIDE_DEG  = parse(Float64, get(ENV, "SIDE_DEG", "1.0"))
 const EDGES     = parse.(Float64, split(get(ENV, "BANDS", "-70,-65,-60,-55,-50,-45"), ','))
 const TOKEN     = get(ENV, "SSH_TOKEN", "SSH")
@@ -351,17 +363,20 @@ function main()
     wmid = [t0 + Hour(60) for (t0, _) in wins]
     near = [[v for v in 1:nw if abs(Dates.value(wmid[v] - wmid[w])) <= hw_ms] for w in 1:nw]
     fs_series = Vector{NTuple{2, Matrix{Float64}}}()                    # per source: (slow, fast) band × window, cm²/s²
+    fs_maps = Vector{NTuple{2, Matrix{Float64}}}()                      # per source: (slow, fast) time-mean EKE map, cm²/s²
     for H in Hs
         A = [(X = copy(Hk); X[.!mask] .= NaN; X .- nanmean(X)) for Hk in H]
         M = sum(A) ./ nw
         A = [a .- M for a in A]
         Ss = fill(NaN, length(bands), nw); Sf = fill(NaN, length(bands), nw)
+        Es, Ef, cs = zeros(size(M)), zeros(size(M)), zeros(size(M))
         for w in 1:nw
             slow = sum(A[near[w]]) ./ length(near[w])
-            for (part, S) in ((slow, Ss), (A[w] .- slow, Sf))
+            for (part, S, E) in ((slow, Ss, Es), (A[w] .- slow, Sf, Ef))
                 u, v = geostrophic(part, λ, φ)
                 e = 0.5 .* (u .^ 2 .+ v .^ 2)
                 ok = isfinite.(e) .& mask
+                E[ok] .+= e[ok]; S === Ss && (cs[ok] .+= 1)
                 for b in eachindex(bands)
                     sel = ok .& inband(b)'
                     ww = sel .* wlat'
@@ -370,6 +385,8 @@ function main()
             end
         end
         push!(fs_series, (Ss, Sf))
+        tm(E) = ifelse.(cs .> 0.9nw, 1e4 .* E ./ max.(cs, 1), NaN)
+        push!(fs_maps, (tm(Es), tm(Ef)))
     end
     close.(getfield.(runs, :ds))
 
@@ -448,6 +465,17 @@ function main()
             @printf("    %6.1fE  %5.2f  (%6.1f)\n", binc[q], lonE[k+1][b][q] / eb, eb)
         end
     end
+    # fast and slow by longitude
+    lonFS = [[[[binmean(fs_maps[k][c], q, b) for q in 1:nbin] for b in eachindex(lbands)] for c in 1:2] for k in eachindex(fs_maps)]   # source, part, band, bin
+    println("\n  FAST AND SLOW BY LONGITUDE: run/B-SOSE in $(LON_BIN)° bins (B-SOSE slow | fast in brackets, cm²/s²)")
+    for b in eachindex(lbands), k in 1:nr
+        @printf("  %3.0f-%3.0fS%s\n", -lbands[b][2], -lbands[b][1], nr > 1 ? " $(srcs[k+1])" : "")
+        for q in 1:nbin
+            bs, bf = lonFS[1][1][b][q], lonFS[1][2][b][q]
+            @printf("    %6.1fE  slow %5.2f  fast %5.2f  (%6.1f | %5.1f)\n", binc[q], lonFS[k+1][1][b][q] / bs, lonFS[k+1][2][b][q] / bf, bs, bf)
+        end
+    end
+
     # fast and slow, whole record and by season
     println(@sprintf("\n  FAST AND SLOW: slow = each cell's %.0f-day running mean of the 5-day η anomaly, fast = the rest (cm²/s²; ratios run/B-SOSE)",
                      2 * hw_ms / 86_400_000 + 5))
@@ -526,8 +554,8 @@ function main()
     end
     out2 = joinpath(OUTDIR, "$(tag)_eke_profiles.png"); save(out2, fig2); @info "wrote $out2"
 
-    fig3 = Figure(size = (1300, 330 * length(lbands) + 60), fontsize = 13)
-    Label(fig3[0, 1:2], "surface geostrophic EKE against longitude ($(LON_BIN)° bins, whole record); the west face is the ACC's inflow"; font = :bold)
+    fig3 = Figure(size = (1900, 330 * length(lbands) + 60), fontsize = 13)
+    Label(fig3[0, 1:3], "surface geostrophic EKE against longitude ($(LON_BIN)° bins, whole record); the west face is the ACC's inflow"; font = :bold)
     for b in eachindex(lbands)
         bl = @sprintf("%.0f-%.0fS", -lbands[b][2], -lbands[b][1])
         axe = Axis(fig3[b, 1]; title = "$bl: EKE", ylabel = "cm²/s²", yscale = log10,
@@ -543,6 +571,15 @@ function main()
             lines!(axr, binc[okr], rr[okr]; color = cols[k], linewidth = 2, label = srcs[k])
         end
         b == 1 && axislegend(axe; position = :rt)
+        axf = Axis(fig3[b, 3]; title = "$bl: slow (solid) and fast (dashed), run/B-SOSE", yscale = log10,
+                   xlabel = b == length(lbands) ? "longitude (°E)" : "")
+        hlines!(axf, [1.0]; color = :gray50, linestyle = :dot)
+        for k in 2:length(fs_maps), (c, ls) in ((1, :solid), (2, :dash))
+            rr = lonFS[k][c][b] ./ lonFS[1][c][b]; okr = isfinite.(rr) .& (rr .> 0)
+            lines!(axf, binc[okr], rr[okr]; color = cols[k], linewidth = 2, linestyle = ls,
+                   label = string(srcs[k], c == 1 ? " slow" : " fast"))
+        end
+        b == 1 && axislegend(axf; position = :lt)
     end
     out3 = joinpath(OUTDIR, "$(tag)_eke_by_longitude.png"); save(out3, fig3); @info "wrote $out3"
 

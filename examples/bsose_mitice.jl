@@ -235,7 +235,8 @@ u, v, w = child.velocities
 T, S = child.tracers.T, child.tracers.S
 run_metadata = Dict("run_name" => RUN_NAME, "start_date" => string(start_date), "end_date" => string(end_date),
                 "dataset" => "BSOSE", "setup" => "examples/bsose_mitice.jl", "grid" => "B-SOSE i156 cells (Mercator latitudes)",
-                "sea_ice" => "MITgcm checkpoint68u seaice + exf port (src/MITgcmSeaIce)")
+                "sea_ice" => "MITgcm checkpoint68u seaice + exf port (src/MITgcmSeaIce)",
+                "boundaries" => "one-way nest in B-SOSE (NumericalEarth nested_ocean_simulation), parent eta with its inverse barometer and sea-ice load added back (src/parent_eta.jl); the child forced by ERA5 sea-level pressure")
 writer(model, outputs, kind; schedule = TimeInterval(output_interval), extra = Dict(), kw...) =
     NetCDFWriter(model, outputs; filename = joinpath(RUN_OUTPUT, "$(RUN_NAME)_$(kind).nc"), schedule,
                  global_attributes = merge(run_metadata, extra), overwrite_files = true, kw...)
