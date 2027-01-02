@@ -69,6 +69,8 @@ struct SeaIceParameters{FT, N}
                            # checkpoint64's SEAICE_CAP_HEFF did: the excess joins d_HEFFbyNEG (seaice_reg_ridge here)
     cap_heat     :: Bool   # true: the cut ice takes its latent heat from the ocean (checkpoint64); false: fresh water
                            # and salt only, cut after growth (thermodynamic_step), no heat
+    cap_fresh    :: Bool   # with cap_heat false -- true: the cut goes to the ocean as fresh water and salt; false: it is
+                           # deleted, no fresh water, salt or heat (what i156's budget shows, tools/bsose_ice_closure.jl)
 end
 
 """
@@ -84,7 +86,7 @@ end
 
 """
     i156_parameters(FT = Float64; Δt, Δz_surface, ρ₀ = 1035, ρ_fresh = ρ₀, c_ocean = 3994, multDim = 7,
-                    shortwave_heating = true, heff_max = Inf, cap_heat = true)
+                    shortwave_heating = true, heff_max = Inf, cap_heat = true, cap_fresh = true)
 
 The parameter set of B-SOSE i156's sea ice for an ocean of top-cell thickness `Δz_surface` stepped every `Δt`.
 `shortwave_heating = true` is B-SOSE's build (CPP_OPTIONS.h defines SHORTWAVE_HEATING): the open-water growth then
@@ -93,10 +95,13 @@ SEAICE_CAP_HEFF did (MAX_HEFF; retired by checkpoint65): the excess counts as d_
 as fresh water and salt and supplies its latent heat. `cap_heat = false` cuts after `growth` instead and books
 only the fresh water and salt: no latent heat, so heat is not conserved by the cut. With checkpoint64's booking a
 4.2 m top cell cools ~17 K per metre cut, and at a converging coast the supercooled water regrows ice that is cut
-again (bsose_mitice, 2026-12-31: -66 °C). The default, no cap, is checkpoint68u.
+again (bsose_mitice, 2026-12-31: -66 °C). `cap_fresh = false` (with `cap_heat = false`) deletes the cut: no fresh
+water, salt or heat. Not conservative, but B-SOSE i156's own budget says so: south of 50S its fresh water grows
+~3600 km³ of ice a year more than its ice volume keeps, 88 % of it in the cells that reach 3 m
+(tools/bsose_ice_closure.jl, 2014-2015). The default, no cap, is checkpoint68u.
 """
 function i156_parameters(FT = Float64; Δt, Δz_surface, ρ₀ = 1035.0, ρ_fresh = ρ₀, c_ocean = 3994.0, multDim = 7,
-                         shortwave_heating = true, heff_max = Inf, cap_heat = true)
+                         shortwave_heating = true, heff_max = Inf, cap_heat = true, cap_fresh = true)
     piston = min(12.5 * 0.0056 * 0.0125, Δz_surface / Δt)
     swf = shortwave_heating ? jerlov_swfrac(-Δz_surface) : 0.0
     pdf = ntuple(_ -> FT(1 / multDim), multDim)
@@ -108,7 +113,7 @@ function i156_parameters(FT = Float64; Δt, Δz_surface, ρ₀ = 1035.0, ρ_fres
         0.0901, -0.0575, 4.0,
         0.5, 1e-5, 0.05, 1e-5, 1.0, 1e-5,
         0.0, piston, 1.0, 1.0, 0.0, swf, pdf,
-        6, 60.0, -50.0, 1e-10, 1e-20, 273.15, heff_max, cap_heat)
+        6, 60.0, -50.0, 1e-10, 1e-20, 273.15, heff_max, cap_heat, cap_fresh)
 end
 
 # ── EXF (Large & Yeager 2004 bulk, exf_readparms.F 329-372) ───────────────────────────────────────────────────

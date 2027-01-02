@@ -1,6 +1,7 @@
 # bsose_mitice.jl -- bsose_num with B-SOSE's own sea ice: the MITgcm checkpoint68u port (src/MITgcmSeaIce, stage 4e
 # of the port plan approved 2026-12-29/30) in place of ClimaSeaIce, and MITgcm's EXF bulk formulae in place of every
-# NumericalEarth surface flux. Run name bsose_mitice. Judged against bsose_num (same ocean, same i156 ice strength
+# NumericalEarth surface flux. Run name mitice_del (cap_fresh false); bsose_mitice was this with the 3 m cap's cut
+# given to the ocean as fresh water (cap_fresh true). Judged against bsose_num (same ocean, same i156 ice strength
 # P* 15000, C* 15) and B-SOSE.
 #
 # WHAT CHANGES FROM bsose_num (src/mitgcm_sea_ice_component.jl holds the details):
@@ -15,11 +16,12 @@
 #   ice start, open sides   ClimaSeaIce's nesting   -> B-SOSE's 5-day SIheff, SIarea, SIuice, SIvice (snow from the
 #                                                       monthly SIhsnow/SIheff ratio), MITgcm's pkg/obcs ice rules
 #   albedos        SeaIceAlbedo in the radiation    -> MITgcm's own, inside the ice's surface solve
-#   ice thickness  no cap                           -> HEFF cut to 3 m each step (heff_max, no latent heat: cap_heat), as i156's output never
-#                                                      exceeds 3.00 m; the cut goes to the ocean as melt water, salt
-#                                                      and latent heat (checkpoint64's SEAICE_CAP_HEFF). Without it the
-#                                                      2026-12-31 run piled 21 m at 96-97E and 103E, 65S, where i156
-#                                                      sits at 3.00 m
+#   ice thickness  no cap                           -> HEFF cut to 3 m each step (heff_max), as i156's output never
+#                                                      exceeds 3.00 m. The cut is deleted (cap_heat, cap_fresh false):
+#                                                      i156's budget loses ~3600 km³/yr of ice without fresh water at
+#                                                      its 3 m cells. bsose_mitice gave it to the ocean as fresh water
+#                                                      and salt. Without a cap the 2026-12-31 run piled 21 m at
+#                                                      96-97E and 103E, 65S, where i156 sits at 3.00 m
 # KNOWN DIFFERENCES FROM B-SOSE THAT STAY: the ocean (Oceananigans, CATKE, TEOS-10, split RK3); the shortwave's
 # penetration profile in the ocean (NumericalEarth's two-colour, not Jerlov's swfrac); the ice tilt from g·η only (our
 # ocean feels no ice load); the ice steps with the coupler's previous Δt; the first ocean step has no surface fluxes.
@@ -55,7 +57,7 @@ include(joinpath(@__DIR__, "..", "src", "run_name_guard.jl"))       # guard_run_
 
 # ## Settings
 
-const RUN_NAME     = "bsose_mitice"
+const RUN_NAME     = "mitice_del"
 const BDIR         = "/storage/scratch1/1/vnguyen480/SOWinWaRP/data"   # B-SOSE monthly, 5-day ice, grid.nc
 const ARCH         = GPU()
 const start_date   = DateTime(2014, 3, 2, 6)   # a native B-SOSE monthly stamp: the initial state is looked up by date
@@ -69,6 +71,10 @@ const heff_max     = 3.0                       # m: B-SOSE i156's SIheff never e
 const cap_heat     = false                     # the cut takes no latent heat from the ocean: checkpoint64's booking
                                                # (true) cooled the 4.2 m top cell 17 K per metre cut, and the
                                                # supercooled water regrew ice that was cut again (-66 °C by day 55)
+const cap_fresh    = false                     # the cut is DELETED: no fresh water, salt or heat (mitice_del). B-SOSE i156's
+                                               # own budget: ~3600 km³/yr of ice vanishes without fresh water, 88 % in the
+                                               # cells that reach 3 m (tools/bsose_ice_closure.jl). true = bsose_mitice,
+                                               # whose cut freshened 96-104E and 116E by up to 8 g/kg
 
 let want = (NumericalEarth = v"0.9.5", Oceananigans = v"0.118.3"),
     have = (NumericalEarth = pkgversion(NumericalEarth), Oceananigans = pkgversion(Oceananigans))
@@ -132,7 +138,8 @@ end
 include(joinpath(@__DIR__, "..", "src", "mitgcm_sea_ice_component.jl"))
 sea_ice = mitgcm_sea_ice(child, g, start_date, end_date; bdir = BDIR,
                          reference_density = NumericalEarth.EarthSystemModels.reference_density(ocean),
-                         heat_capacity = NumericalEarth.EarthSystemModels.heat_capacity(ocean), heff_max, cap_heat)
+                         heat_capacity = NumericalEarth.EarthSystemModels.heat_capacity(ocean), heff_max, cap_heat,
+                         cap_fresh)
 
 # ## Atmosphere and the coupled model
 #

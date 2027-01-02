@@ -332,7 +332,8 @@ One sea-ice thermodynamic step for one cell, MITgcm's order: `reg_ridge` then `g
 `Ta, qa, u, v, swdown, lwdown, precip, runoff`; `open_water` is `exf_open_water`'s result (or NumericalEarth's
 open-water fluxes in MITgcm's signs). The result has `growth`'s fields and `dH_cap` (m, ≤ 0), the ice the HEFF cap
 removed: in `reg_ridge` (`p.cap_heat`, checkpoint64's booking) or, with `p.cap_heat = false`, after `growth`, the cut
-going to the ocean as fresh water and salt, as `growth` books melt, but with no latent heat.
+going to the ocean as fresh water and salt, as `growth` books melt, but with no latent heat; with `p.cap_fresh =
+false` as well, deleted (HEFF only: EmPmR and saltFlux untouched).
 """
 @inline function thermodynamic_step(HEFF, AREA, HSNOW, TICES, θ, S, ui, vi, atm, ow, mask, p::SeaIceParameters)
     r = reg_ridge(HEFF, AREA, HSNOW, TICES, p)
@@ -342,6 +343,7 @@ going to the ocean as fresh water and salt, as `growth` books melt, but with no 
     FT = typeof(g.HEFF)
     p.cap_heat && return merge(g, (; dH_cap = r.dH_cap))
     cut = max(g.HEFF - p.heff_max, zero(FT))                  # 0 with no cap (heff_max = Inf)
+    p.cap_fresh || return merge(g, (; HEFF = g.HEFF - cut, dH_cap = -cut))   # deleted: B-SOSE i156's budget
     w = mask * cut * p.ρ_ice / p.Δt                           # kg/m²/s of ice to the ocean
     return merge(g, (; HEFF = g.HEFF - cut,
                        EmPmR = g.EmPmR - w,                      # as growth's t1 * convertHI2PRECIP * rhoConstFresh
