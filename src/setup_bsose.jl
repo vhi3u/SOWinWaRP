@@ -88,6 +88,12 @@ struct BSOSEMonthly <: BSOSEDataset
     # <u^3> >> <u>^3, so a monthly mean is biased low wherever the stress is intermittent.
     # oceTAUX/oceTAUY 5-day files are 0.40 GB/yr each (HEAD-checked 2026-11-01).
     wind_cadence::Symbol
+    # The NESTED PARENT's cadence: T, S, u, v and η (`BSOSE_BOUNDARY_SWITCHABLE`), which
+    # NumericalEarth's nest samples on its open sides, its relaxation band and the initial state.
+    # `:fiveday` (2027-01-02) carries B-SOSE's eddies in through the inflow face: with the monthly
+    # parent the run's 45-55S EKE was 0.39 of B-SOSE's at the west face, recovering only by 122E
+    # (compare_eke.jl, bsose_mitice). The nest only: src/model.jl's boundaries refuse it.
+    boundary_cadence::Symbol
 end
 
 function default_bsose_directory()
@@ -106,7 +112,8 @@ end
 
 function BSOSEMonthly(; dir=default_bsose_directory(), iteration=nothing,
                         surface_cadence::Symbol=:monthly,
-                        wind_cadence::Symbol=:monthly)
+                        wind_cadence::Symbol=:monthly,
+                        boundary_cadence::Symbol=:monthly)
     # Auto-detect iteration if not explicitly given
     if isnothing(iteration)
         if isdir(dir)
@@ -126,12 +133,14 @@ function BSOSEMonthly(; dir=default_bsose_directory(), iteration=nothing,
         error("surface_cadence must be :monthly or :fiveday, got :$surface_cadence")
     wind_cadence in (:monthly, :fiveday) ||
         error("wind_cadence must be :monthly or :fiveday, got :$wind_cadence")
-    return BSOSEMonthly(abspath(dir), iteration, surface_cadence, wind_cadence)
+    boundary_cadence in (:monthly, :fiveday) ||
+        error("boundary_cadence must be :monthly or :fiveday, got :$boundary_cadence")
+    return BSOSEMonthly(abspath(dir), iteration, surface_cadence, wind_cadence, boundary_cadence)
 end
 
 Base.summary(ds::BSOSEMonthly) =
     "BSOSEMonthly(iteration=$(ds.iteration), surface_cadence=:$(ds.surface_cadence), " *
-    "wind_cadence=:$(ds.wind_cadence), dir=\"$(ds.dir)\")"
+    "wind_cadence=:$(ds.wind_cadence), boundary_cadence=:$(ds.boundary_cadence), dir=\"$(ds.dir)\")"
 
 
 # Variable name dictionary
@@ -265,8 +274,8 @@ const BSOSE_FILES = Dict(
         # oceFWflx file here, and `resolve_bsose_filename` is meant to stop rather than guess.
         :surface_freshwater_flux => ("oceFWflx", "2013to2024_monthly"),
         :sea_surface_height     => ("SSH",      "2013to2024_monthly"),
-        # Alias of :sea_surface_height for the nested-ocean parent interface. Monthly only:
-        # it feeds the boundaries, which stay monthly.
+        # Alias of :sea_surface_height for the nested-ocean parent interface. Follows
+        # `boundary_cadence` with T, S, u, v (NumericalEarth reads η at T's dates).
         :free_surface           => ("SSH",      "2013to2024_monthly"),
         # The cluster carries BOTH `oceTAUX_bsoseI156_2013to2024_monthly.nc` and
         # `oceTAUX_bsoseI156_2014_5day.nc`. Monthly is the one this project uses: the 5-day
@@ -301,7 +310,8 @@ The four SURFACE BUOYANCY FLUXES and nothing else. Three things are deliberately
     convexity argument for it still stands, but moving winds and fluxes together would make a
     two-arm test change two things at once.
   - **Sea surface height**, for the same reason.
-  - **Every 3-D boundary and sponge field.** B-SOSE at 1/6 degree is eddy-permitting and its
+  - **Every 3-D boundary and sponge field** (switchable on its own since 2027-01-02:
+    `boundary_cadence`, [`BSOSE_BOUNDARY_SWITCHABLE`](@ref), for the nest). B-SOSE at 1/6 degree is eddy-permitting and its
     5-day eddies are a DIFFERENT REALIZATION from ours. Nudging the boundary to them through a
     12 h sponge forces the interior to accept eddies it did not generate and cannot sustain,
     which manufactures boundary noise rather than constraining anything. It is also 18.29 GB
@@ -316,6 +326,12 @@ const BSOSE_CADENCE_SWITCHABLE = (:surface_heat_flux, :surface_salt_flux,
 # Wind stress switches on `wind_cadence`, NOT `surface_cadence`, so the buoyancy-flux arm and
 # the wind arm can be varied one at a time. Momentum and buoyancy are separate questions here.
 const BSOSE_WIND_SWITCHABLE = (:zonal_wind_stress, :meridional_wind_stress)
+
+# The nested parent: what NumericalEarth's PrescribedOcean reads (T, S, u, v, η), switching together on
+# `boundary_cadence`. η must follow T: the package builds every parent series on T's dates
+# (`bracketing_dates(dataset, :temperature, dates)`), so a monthly η would be read at 5-day stamps.
+# :sea_surface_height stays monthly: it is src/model.jl's eta_ext and the analysis tools' ETAN.
+const BSOSE_BOUNDARY_SWITCHABLE = (:temperature, :salinity, :u_velocity, :v_velocity, :free_surface)
 
 # 5-day files are per YEAR rather than one file per variable: `<token>_bsoseI156_<year>_5day.nc`,
 # 73 records each, stamped at the END of the window they average. Verified against
@@ -339,6 +355,9 @@ function bsose_variable_cadence(dataset::BSOSEDataset, var)
         # hasproperty, not a bare field access: a dataset type without the field predates it
         # and is monthly by definition, and that should not be an error.
         return (hasproperty(dataset, :wind_cadence) && dataset.wind_cadence === :fiveday) ?
+               :fiveday : :monthly
+    elseif var in BSOSE_BOUNDARY_SWITCHABLE
+        return (hasproperty(dataset, :boundary_cadence) && dataset.boundary_cadence === :fiveday) ?
                :fiveday : :monthly
     end
     return :monthly
@@ -973,8 +992,8 @@ function bsose_fiveday_dates(dataset::BSOSEDataset, var)
 
     isempty(years) && error("""No 5-day files for `$var` in $(dataset.dir).
                                Looked for: $(token)_bsoseI156_<year>_5day.nc
-                               Either download them or build the dataset with
-                               `surface_cadence = :monthly`.""")
+                               Either download them (download_bsose_5day.sh --vars $(token)) or build
+                               the dataset with that variable's cadence :monthly.""")
 
     dates = DateTime[]
     for y in years
@@ -2454,6 +2473,10 @@ function bsose_open_boundary_conditions(grid;
     cache=true,
     cache_file=nothing)
     @info "Setting up BSOSE Open Boundary Conditions..."
+    # This path's boundary cache and `bc_dates` are monthly by construction (see the note on the unified
+    # dataset below); 5-day parents are for NumericalEarth's nest only.
+    hasproperty(dataset, :boundary_cadence) && dataset.boundary_cadence === :fiveday &&
+        error("boundary_cadence = :fiveday is for the NumericalEarth nest (nested_ocean_simulation), not src/model.jl's boundaries")
 
     # Determine simulation start and end dates
     start_d = dates isa Tuple ? dates[1] : first(dates)

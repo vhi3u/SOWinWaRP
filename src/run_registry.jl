@@ -52,6 +52,7 @@ const RUN_REGISTRY = [
     (short = "bsose_num", long = "bsose_num",                                                               note = "bsose_mwe with B-SOSE's numerics: centred momentum, biharmonic + Leith, WENO3/upwind3 tracers, biharmonic diffusion, nu_z 1e-5, ivdc, rho0 1035, drag 0.002, dt 1200 s, i156 ice strength, Tf, albedos"),
     (short = "bsose_num_p27", long = "bsose_num_p27",                                                       note = "bsose_num with bsose_mwe's ice strength (P* 27500, C* 20, replacement pressure): the strength alone"),
     (short = "bsose_mitice", long = "bsose_mitice",                                                         note = "bsose_num with B-SOSE's own sea ice: the MITgcm checkpoint68u seaice + EXF port (src/MITgcmSeaIce) computes every ocean surface flux"),
+    (short = "mitice_5day", long = "mitice_5day", note = "mitice_del with B-SOSE's 5-day parent (T, S, u, v, η on the open sides, the relaxation band and the initial state) in place of the monthly one"),
     (short = "mitice_del", long = "mitice_del",                                                             note = "bsose_mitice with the 3 m cap's cut DELETED (no fresh water, salt or heat), as B-SOSE i156's ice budget shows"),
     (short = "cpl_icenudge", long = "cpl_icenudge",                                                         note = "DIAGNOSTIC: cpl_melt with the sea ice relaxed to B-SOSE's 5-day SIarea/SIheff (1 day), salt-consistent"),
     # -- B-SOSE surface-flux (ocean-only) lineage --
