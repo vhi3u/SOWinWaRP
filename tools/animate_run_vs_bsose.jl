@@ -5,7 +5,8 @@
 #     julia --project=. tools/animate_run_vs_bsose.jl bsose_mitice
 #
 # LIKE FOR LIKE. The run's 30-day means (<RUN>_eke.nc: u, v at cell centres, T, S, full depth) against the B-SOSE
-# monthly record whose window centre is within 20 days of each (as boundary_jet.jl matches them). B-SOSE's UVEL/VVEL
+# monthly record whose window centre is within 20 days of each (as boundary_jet.jl matches them); a record written before
+# one full window has passed (the t = 0 initial state, which is B-SOSE itself) is left out. B-SOSE's UVEL/VVEL
 # sit on the west/south faces and are averaged to the cell centre. KE is 0.5 (ū² + v̄²) of the 30-day/monthly mean
 # velocity on both sides (B-SOSE has no monthly u², so the run's eddy part, in uu and vv, is left out).
 # Each run column takes the nearest B-SOSE column (the same 1/6° cells); each side its own level nearest DEPTH.
@@ -57,7 +58,8 @@ M = let
     k = argmin(abs.(zc .+ DEPTH))                                   # zc negative, bottom-up
     wet = [fl[1][i, j] !== nothing && fl[1][i, j] <= k for i in eachindex(lon), j in eachindex(lat)]
     (; p, lon, lat, k, z = zc[k], wet,
-       centres = [start + Millisecond(round(Int, 1000 * (x - win / 2))) for x in t])
+       centres = [start + Millisecond(round(Int, 1000 * (x - win / 2))) for x in t],
+       full = t .>= 0.99win)                                       # a record before one full window (t = 0) is the initial state
 end
 Nx, Ny = length(M.lon), length(M.lat)
 
@@ -83,10 +85,10 @@ B = let
     (; stamps, centres = window_center.(stamps), ib = ib .- first(IR) .+ 1, jb = jb .- first(JR) .+ 1,
        IR, JR, k, z = Z[k], wetf)
 end
-@info @sprintf("%s: %d 30-day means; run level %.1f m, B-SOSE level %.1f m", RUN, length(M.centres), -M.z, -B.z)
+@info @sprintf("%s: %d 30-day means (%d records before a full window left out); run level %.1f m, B-SOSE level %.1f m", RUN, count(M.full), count(.!M.full), -M.z, -B.z)
 
 matches = [(n, argmin(abs.(Dates.value.(B.centres .- c)))) for (n, c) in enumerate(M.centres)]
-matches = [(n, m) for (n, m) in matches if abs(Dates.value(B.centres[m] - M.centres[n])) <= Dates.value(Millisecond(Day(20)))]
+matches = [(n, m) for (n, m) in matches if M.full[n] && abs(Dates.value(B.centres[m] - M.centres[n])) <= Dates.value(Millisecond(Day(20)))]
 isempty(matches) && error("no run window within 20 days of a B-SOSE month")
 @info "$(length(matches)) frames: $(Date(M.centres[matches[1][1]])) to $(Date(M.centres[matches[end][1]]))"
 

@@ -36,9 +36,11 @@
 # run (left) against B-SOSE (right) on one log colour scale: OUTDIR/<RUN>_eke_monthly.gif, one per run, and
 # <RUN>_eke_monthly_frames.png, every month on one sheet.
 # WRITES OUTDIR/<RUN>_eke_maps.png (B-SOSE, each run, and log10 run/B-SOSE), OUTDIR/<RUN>_eke_profiles.png (zonal-mean
-# EKE by latitude; band EKE window by window). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
+# EKE by latitude; band EKE window by window), OUTDIR/<RUN>_eke_by_longitude.png (BY LONGITUDE: per LON_BANDS band, EKE
+# and run/B-SOSE against longitude over the whole record, in LON_BIN-degree bins; an inflow face that feeds in eddy-free
+# water shows as a ratio climbing from the west edge and levelling off). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), ERA5_DIR ($BSOSE_DIR/era5), IB (1), SIDE_DEG (1.0),
-#      RUN_IB (auto, 1, 0), BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
+#      RUN_IB (auto, 1, 0), LON_BANDS (-65,-55,-45), LON_BIN (2.0), BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
 # ==============================================================================================
 
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
@@ -71,6 +73,8 @@ const ICE_LOAD  = get(ENV, "ICE_LOAD", "1") != "0"
 const ICE_TOKEN = get(ENV, "ICE_TOKEN", "SIheff")
 const SNOW_TOKEN = get(ENV, "SNOW_TOKEN", "SIhsnow")
 const MOVIE     = get(ENV, "MOVIE", "1") != "0"
+const LON_EDGES = parse.(Float64, split(get(ENV, "LON_BANDS", "-65,-55,-45"), ','))
+const LON_BIN   = parse(Float64, get(ENV, "LON_BIN", "2.0"))
 const FPS       = parse(Int, get(ENV, "FPS", "2"))
 const ρᵢ, ρₛ, ρ₀ = 910.0, 330.0, 1027.0
 const g, Ω, R   = 9.81, 7.2921e-5, 6.371e6
@@ -395,6 +399,24 @@ function main()
         println()
     end
     nr > 1 && println("  (rows numbered by run, in the order given: ", join(["$k = $(srcs[k+1])" for k in 1:nr], ", "), ")")
+
+    # by longitude, in LON_BIN-degree bins: does the ratio climb away from the west (inflow) face?
+    lbands = [(LON_EDGES[b], LON_EDGES[b+1]) for b in 1:length(LON_EDGES)-1]
+    lo_e = λ[1] + SIDE_DEG
+    nbin = ceil(Int, (λ[end] - SIDE_DEG - lo_e) / LON_BIN)
+    binc = [lo_e + (q - 0.5) * LON_BIN for q in 1:nbin]
+    inbin(q) = [lo_e + (q - 1) * LON_BIN <= x < lo_e + q * LON_BIN for x in λ]
+    binmean(E, q, b) = (sel = isfinite.(E) .& (inbin(q) .* [lbands[b][1] <= y < lbands[b][2] for y in φ]');
+                        w = (sel .* wlat')[sel]; isempty(w) ? NaN : sum(E[sel] .* w) / sum(w))
+    lonE = [[[binmean(eke[k], q, b) for q in 1:nbin] for b in eachindex(lbands)] for k in eachindex(eke)]   # source, band, bin
+    println("\n  BY LONGITUDE: run/B-SOSE in $(LON_BIN)° bins, west (inflow) face first; B-SOSE EKE in brackets, cm²/s²")
+    for b in eachindex(lbands), k in 1:nr
+        @printf("  %3.0f-%3.0fS%s\n", -lbands[b][2], -lbands[b][1], nr > 1 ? " $(srcs[k+1])" : "")
+        for q in 1:nbin
+            eb = lonE[1][b][q]
+            @printf("    %6.1fE  %5.2f  (%6.1f)\n", binc[q], lonE[k+1][b][q] / eb, eb)
+        end
+    end
     println("\n  (band EKE by window is per-window: a window's EKE uses each source's own mean over all windows)\n")
 
     # ── figures ──────────────────────────────────────────────────────────────────────────────────
@@ -440,6 +462,26 @@ function main()
         b == 1 && axislegend(axb; position = :lt)
     end
     out2 = joinpath(OUTDIR, "$(tag)_eke_profiles.png"); save(out2, fig2); @info "wrote $out2"
+
+    fig3 = Figure(size = (1300, 330 * length(lbands) + 60), fontsize = 13)
+    Label(fig3[0, 1:2], "surface geostrophic EKE against longitude ($(LON_BIN)° bins, whole record); the west face is the ACC's inflow"; font = :bold)
+    for b in eachindex(lbands)
+        bl = @sprintf("%.0f-%.0fS", -lbands[b][2], -lbands[b][1])
+        axe = Axis(fig3[b, 1]; title = "$bl: EKE", ylabel = "cm²/s²", yscale = log10,
+                   xlabel = b == length(lbands) ? "longitude (°E)" : "")
+        axr = Axis(fig3[b, 2]; title = "$bl: run/B-SOSE", yscale = log10,
+                   xlabel = b == length(lbands) ? "longitude (°E)" : "")
+        hlines!(axr, [1.0]; color = :gray50, linestyle = :dot)
+        for k in eachindex(eke)
+            z = lonE[k][b]; ok = isfinite.(z) .& (z .> 0)
+            lines!(axe, binc[ok], z[ok]; color = cols[k], linewidth = 2, linestyle = k == 1 ? :dash : :solid, label = srcs[k])
+            k == 1 && continue
+            rr = z ./ lonE[1][b]; okr = isfinite.(rr) .& (rr .> 0)
+            lines!(axr, binc[okr], rr[okr]; color = cols[k], linewidth = 2, label = srcs[k])
+        end
+        b == 1 && axislegend(axe; position = :rt)
+    end
+    out3 = joinpath(OUTDIR, "$(tag)_eke_by_longitude.png"); save(out3, fig3); @info "wrote $out3"
 
     # ── the monthly movie: each run against B-SOSE ──────────────────────────────────────────────
     MOVIE || return
