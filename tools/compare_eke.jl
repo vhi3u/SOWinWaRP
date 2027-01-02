@@ -38,9 +38,14 @@
 # WRITES OUTDIR/<RUN>_eke_maps.png (B-SOSE, each run, and log10 run/B-SOSE), OUTDIR/<RUN>_eke_profiles.png (zonal-mean
 # EKE by latitude; band EKE window by window), OUTDIR/<RUN>_eke_by_longitude.png (BY LONGITUDE: per LON_BANDS band, EKE
 # and run/B-SOSE against longitude over the whole record, in LON_BIN-degree bins; an inflow face that feeds in eddy-free
-# water shows as a ratio climbing from the west edge and levelling off). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
+# water shows as a ratio climbing from the west edge and levelling off), OUTDIR/<RUN>_eke_fast_slow.png (FAST AND SLOW:
+# per cell, a centred running mean of the 5-day η anomaly over SPLIT_DAYS (30: ±3 windows, 35 days) is the SLOW part,
+# the rest the FAST part; each gets its own geostrophic EKE, by band and season. The slow part is the mesoscale; the
+# fast part is mostly wind-driven, largely barotropic SSH variability (weeks), which open faces and relaxation can
+# damp. The two EKEs need not add to the total (their cross term); the running mean is one-sided in the first and
+# last 15 days, so those windows' split is rougher). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), ERA5_DIR ($BSOSE_DIR/era5), IB (1), SIDE_DEG (1.0),
-#      RUN_IB (auto, 1, 0), LON_BANDS (-65,-55,-45), LON_BIN (2.0), BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
+#      RUN_IB (auto, 1, 0), LON_BANDS (-65,-55,-45), LON_BIN (2.0), SPLIT_DAYS (30), BANDS (-70,-65,-60,-55,-50,-45), SECTORS (90,105,120,135,150: the longitude split), SSH_TOKEN (SSH), MIN_DAYS (4), ICE_LOAD (1), ICE_TOKEN (SIheff), SNOW_TOKEN (SIhsnow).
 # ==============================================================================================
 
 @isdefined(run_file) || include(joinpath(@__DIR__, "..", "src", "run_registry.jl"))   # run_file: output/<run>/
@@ -75,6 +80,7 @@ const SNOW_TOKEN = get(ENV, "SNOW_TOKEN", "SIhsnow")
 const MOVIE     = get(ENV, "MOVIE", "1") != "0"
 const LON_EDGES = parse.(Float64, split(get(ENV, "LON_BANDS", "-65,-55,-45"), ','))
 const LON_BIN   = parse(Float64, get(ENV, "LON_BIN", "2.0"))
+const SPLIT_DAYS = parse(Float64, get(ENV, "SPLIT_DAYS", "30"))
 const FPS       = parse(Int, get(ENV, "FPS", "2"))
 const ρᵢ, ρₛ, ρ₀ = 910.0, 330.0, 1027.0
 const g, Ω, R   = 9.81, 7.2921e-5, 6.371e6
@@ -340,6 +346,31 @@ function main()
         E = ifelse.(cnt .> 0.9nw, E ./ max.(cnt, 1), NaN)
         push!(eke, E .* 1e4); push!(series, S .* 1e4)                 # cm²/s²
     end
+    # fast and slow: per cell, the anomaly's centred running mean over SPLIT_DAYS is the slow part
+    hw_ms = round(Int, SPLIT_DAYS / 10) * 5 * 86_400_000               # half-width: 30 days -> 3 windows either side
+    wmid = [t0 + Hour(60) for (t0, _) in wins]
+    near = [[v for v in 1:nw if abs(Dates.value(wmid[v] - wmid[w])) <= hw_ms] for w in 1:nw]
+    fs_series = Vector{NTuple{2, Matrix{Float64}}}()                    # per source: (slow, fast) band × window, cm²/s²
+    for H in Hs
+        A = [(X = copy(Hk); X[.!mask] .= NaN; X .- nanmean(X)) for Hk in H]
+        M = sum(A) ./ nw
+        A = [a .- M for a in A]
+        Ss = fill(NaN, length(bands), nw); Sf = fill(NaN, length(bands), nw)
+        for w in 1:nw
+            slow = sum(A[near[w]]) ./ length(near[w])
+            for (part, S) in ((slow, Ss), (A[w] .- slow, Sf))
+                u, v = geostrophic(part, λ, φ)
+                e = 0.5 .* (u .^ 2 .+ v .^ 2)
+                ok = isfinite.(e) .& mask
+                for b in eachindex(bands)
+                    sel = ok .& inband(b)'
+                    ww = sel .* wlat'
+                    S[b, w] = sum(ww) > 0 ? 1e4 * sum(e[sel] .* ww[sel]) / sum(ww[sel]) : NaN
+                end
+            end
+        end
+        push!(fs_series, (Ss, Sf))
+    end
     close.(getfield.(runs, :ds))
 
     # ── stdout ───────────────────────────────────────────────────────────────────────────────────
@@ -417,6 +448,38 @@ function main()
             @printf("    %6.1fE  %5.2f  (%6.1f)\n", binc[q], lonE[k+1][b][q] / eb, eb)
         end
     end
+    # fast and slow, whole record and by season
+    println(@sprintf("\n  FAST AND SLOW: slow = each cell's %.0f-day running mean of the 5-day η anomaly, fast = the rest (cm²/s²; ratios run/B-SOSE)",
+                     2 * hw_ms / 86_400_000 + 5))
+    @printf("  %-9s | %8s %8s %8s", "band", "B slow", "B fast", "B total")
+    for r in runs; @printf(" | %-34s", first(r.name, 34)); end
+    println()
+    @printf("  %-9s | %8s %8s %8s", "", "", "", "")
+    for _ in runs; @printf(" | %7s %7s %8s %8s", "slow", "fast", "slow/B", "fast/B"); end
+    println()
+    for b in eachindex(bands)
+        bs, bf = nanmean(fs_series[1][1][b, :]), nanmean(fs_series[1][2][b, :])
+        @printf("  %3.0f-%3.0fS | %8.1f %8.1f %8.1f", -bands[b][2], -bands[b][1], bs, bf, nanmean(series[1][b, :]))
+        for k in 1:nr
+            rs, rf = nanmean(fs_series[k+1][1][b, :]), nanmean(fs_series[k+1][2][b, :])
+            @printf(" | %7.1f %7.1f %8.2f %8.2f", rs, rf, rs / bs, rf / bf)
+        end
+        println()
+    end
+    seasons = (("DJF", (12, 1, 2)), ("MAM", (3, 4, 5)), ("JJA", (6, 7, 8)), ("SON", (9, 10, 11)))
+    println("\n  by season (window centre's month): slow | fast, B-SOSE then each run")
+    @printf("  %-9s", "band")
+    for (sn, _) in seasons; @printf(" | %-27s", sn); end
+    println()
+    for b in eachindex(bands), k in 0:nr
+        @printf("  %3.0f-%3.0fS %-8s", -bands[b][2], -bands[b][1], k == 0 ? "B-SOSE" : first(srcs[k+1], 8))
+        for (_, ms) in seasons
+            ws = [w for w in 1:nw if month(wmid[w]) in ms]
+            sl, fa = nanmean(fs_series[k+1][1][b, ws]), nanmean(fs_series[k+1][2][b, ws])
+            @printf(" | slow %6.1f  fast %6.1f  ", sl, fa)
+        end
+        println()
+    end
     println("\n  (band EKE by window is per-window: a window's EKE uses each source's own mean over all windows)\n")
 
     # ── figures ──────────────────────────────────────────────────────────────────────────────────
@@ -482,6 +545,19 @@ function main()
         b == 1 && axislegend(axe; position = :rt)
     end
     out3 = joinpath(OUTDIR, "$(tag)_eke_by_longitude.png"); save(out3, fig3); @info "wrote $out3"
+
+    fig4 = Figure(size = (1300, 260 * length(bands) + 60), fontsize = 13)
+    Label(fig4[0, 1:2], @sprintf("band EKE split at %.0f days: slow (mesoscale) and fast (mostly wind-driven) parts, each 5-day window",
+                                 2 * hw_ms / 86_400_000 + 5); font = :bold)
+    for b in eachindex(bands), (c, part) in enumerate(("slow", "fast"))
+        axp = Axis(fig4[b, c]; title = @sprintf("%.0f-%.0fS: %s", -bands[b][2], -bands[b][1], part), ylabel = "cm²/s²",
+                   xlabel = b == length(bands) ? "days since $(Date(wins[1][1]))" : "")
+        for k in eachindex(fs_series)
+            lines!(axp, tx, fs_series[k][c][b, :]; color = cols[k], linewidth = 1.5, linestyle = k == 1 ? :dash : :solid, label = srcs[k])
+        end
+        b == 1 && c == 1 && axislegend(axp; position = :lt)
+    end
+    out4 = joinpath(OUTDIR, "$(tag)_eke_fast_slow.png"); save(out4, fig4); @info "wrote $out4"
 
     # ── the monthly movie: each run against B-SOSE ──────────────────────────────────────────────
     MOVIE || return
