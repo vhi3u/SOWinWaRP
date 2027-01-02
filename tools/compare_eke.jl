@@ -31,6 +31,9 @@
 # COMPARED CELLS: wet in B-SOSE and in every run, SIDE_DEG (1°) away from the west, east and north faces (the
 # relaxation band and the boundary forcing).
 #
+# MONTHLY MOVIE (MOVIE=1, default): per calendar month, the mean EKE of that month's 5-day windows (a window's month
+# is its centre's; anomalies still from the whole record's mean, as above; a cell needs 3 windows in the month), each
+# run (left) against B-SOSE (right) on one log colour scale: OUTDIR/<RUN>_eke_monthly.mp4, one per run.
 # WRITES OUTDIR/<RUN>_eke_maps.png (B-SOSE, each run, and log10 run/B-SOSE), OUTDIR/<RUN>_eke_profiles.png (zonal-mean
 # EKE by latitude; band EKE window by window). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), ERA5_DIR ($BSOSE_DIR/era5), IB (1), SIDE_DEG (1.0),
@@ -66,6 +69,8 @@ const SECTORS   = parse.(Float64, split(get(ENV, "SECTORS", "90,105,120,135,150"
 const ICE_LOAD  = get(ENV, "ICE_LOAD", "1") != "0"
 const ICE_TOKEN = get(ENV, "ICE_TOKEN", "SIheff")
 const SNOW_TOKEN = get(ENV, "SNOW_TOKEN", "SIhsnow")
+const MOVIE     = get(ENV, "MOVIE", "1") != "0"
+const FPS       = parse(Int, get(ENV, "FPS", "2"))
 const ρᵢ, ρₛ, ρ₀ = 910.0, 330.0, 1027.0
 const g, Ω, R   = 9.81, 7.2921e-5, 6.371e6
 const ρ₀g       = 1027.0 * 9.81
@@ -307,7 +312,10 @@ function main()
     bands = [(EDGES[b], EDGES[b+1]) for b in 1:length(EDGES)-1]
     inband(b) = [bands[b][1] <= y < bands[b][2] for y in φ]
     wlat = cosd.(φ)
-    for H in Hs
+    wmonth = [(year(t0 + Hour(60)), month(t0 + Hour(60))) for (t0, _) in wins]
+    months = unique(wmonth)
+    msum = [[zeros(length(λ), length(φ)) for _ in months] for _ in Hs]; mcnt = [[zeros(length(λ), length(φ)) for _ in months] for _ in Hs]
+    for (si, H) in enumerate(Hs)
         A = [(X = copy(Hk); X[.!mask] .= NaN; X .- nanmean(X)) for Hk in H]
         M = sum(A) ./ nw
         E = zeros(size(M)); cnt = zeros(size(M)); S = fill(NaN, length(bands), nw)
@@ -316,6 +324,8 @@ function main()
             e = 0.5 .* (u .^ 2 .+ v .^ 2)
             ok = isfinite.(e) .& mask
             E[ok] .+= e[ok]; cnt[ok] .+= 1
+            mi = findfirst(==(wmonth[w]), months)
+            msum[si][mi][ok] .+= e[ok]; mcnt[si][mi][ok] .+= 1
             for b in eachindex(bands)
                 sel = ok .& inband(b)'
                 ww = (sel .* wlat')
@@ -429,6 +439,34 @@ function main()
         b == 1 && axislegend(axb; position = :lt)
     end
     out2 = joinpath(OUTDIR, "$(tag)_eke_profiles.png"); save(out2, fig2); @info "wrote $out2"
+
+    # ── the monthly movie: each run against B-SOSE ──────────────────────────────────────────────
+    MOVIE || return
+    mon(si, mi) = ifelse.(mcnt[si][mi] .>= 3, msum[si][mi] ./ max.(mcnt[si][mi], 1), NaN) .* 1e4     # cm²/s²
+    use = [mi for mi in eachindex(months) if any(isfinite, mon(1, mi))]
+    isempty(use) && (@warn "no month with 3 windows: no EKE movie"; return)
+    aspect = (λ[end] - λ[1]) * cosd(mean(φ)) / (φ[end] - φ[1])
+    for k in 1:nr
+        frames = [(mon(k + 1, mi), mon(1, mi), months[mi], count(==(months[mi]), wmonth)) for mi in use]
+        v = filter(x -> isfinite(x) && x > 0, reduce(vcat, [vcat(vec(a), vec(b)) for (a, b) in frames]))
+        mhi = quantile(v, 0.99); mlo = max(quantile(v, 0.02), mhi / 1000)
+        iframe = Observable(1)
+        figm = Figure(size = (1600, 700), fontsize = 14)
+        Label(figm[0, 1:3], lift(s -> @sprintf("surface geostrophic EKE from 5-day SSH, %d-%02d (%d windows), cm²/s², log scale",
+                                               frames[s][3]..., frames[s][4]), iframe); font = :bold, fontsize = 15)
+        hmm = Ref{Any}(nothing)
+        for (c, (side, name)) in enumerate(((1, srcs[k+1]), (2, "B-SOSE i156 (ice load and inverse barometer removed)")))
+            axm = Axis(figm[1, c]; title = name, xlabel = "longitude", ylabel = c == 1 ? "latitude" : "", aspect = AxisAspect(aspect))
+            A = lift(s -> log10.(clamp.(frames[s][side], mlo, mhi)), iframe)
+            hmm[] = heatmap!(axm, λ, φ, A; colormap = :thermal, colorrange = (log10(mlo), log10(mhi)), nan_color = :gray85)
+        end
+        Colorbar(figm[1, 3], hmm[]; label = "log10 EKE (cm²/s²)")
+        outm = joinpath(OUTDIR, "$(srcs[k+1])_eke_monthly.mp4")
+        record(figm, outm, eachindex(frames); framerate = FPS) do s
+            iframe[] = s
+        end
+        @info "wrote $outm"
+    end
 end
 
 main()
