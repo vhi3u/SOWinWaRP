@@ -33,7 +33,8 @@
 #
 # MONTHLY MOVIE (MOVIE=1, default): per calendar month, the mean EKE of that month's 5-day windows (a window's month
 # is its centre's; anomalies still from the whole record's mean, as above; a cell needs 3 windows in the month), each
-# run (left) against B-SOSE (right) on one log colour scale: OUTDIR/<RUN>_eke_monthly.mp4, one per run.
+# run (left) against B-SOSE (right) on one log colour scale: OUTDIR/<RUN>_eke_monthly.gif, one per run, and
+# <RUN>_eke_monthly_frames.png, every month on one sheet.
 # WRITES OUTDIR/<RUN>_eke_maps.png (B-SOSE, each run, and log10 run/B-SOSE), OUTDIR/<RUN>_eke_profiles.png (zonal-mean
 # EKE by latitude; band EKE window by window). STDOUT: band means (cm²/s²), run/B-SOSE, year 1 and year 2.
 # ENV  DIR (.), OUTDIR (plots), BSOSE_DIR (required), ERA5_DIR ($BSOSE_DIR/era5), IB (1), SIDE_DEG (1.0),
@@ -461,11 +462,25 @@ function main()
             hmm[] = heatmap!(axm, λ, φ, A; colormap = :thermal, colorrange = (log10(mlo), log10(mhi)), nan_color = :gray85)
         end
         Colorbar(figm[1, 3], hmm[]; label = "log10 EKE (cm²/s²)")
-        outm = joinpath(OUTDIR, "$(srcs[k+1])_eke_monthly.mp4")
+        outm = joinpath(OUTDIR, "$(srcs[k+1])_eke_monthly.gif")
         record(figm, outm, eachindex(frames); framerate = FPS) do s
             iframe[] = s
         end
         @info "wrote $outm"
+        nrow = cld(length(frames), 2)
+        sheet = Figure(size = (1800, 230 * nrow + 90), fontsize = 11)
+        Label(sheet[0, 1:4], "surface geostrophic EKE from 5-day SSH, cm²/s², log scale: $(srcs[k+1]) (left of each pair) and B-SOSE (right)";
+              font = :bold, fontsize = 14)
+        hs = Ref{Any}(nothing)
+        for (s, fr) in enumerate(frames), side in 1:2
+            r, c = cld(s, 2), 2 * (isodd(s) ? 0 : 1) + side
+            axs = Axis(sheet[r, c]; title = @sprintf("%s  %d-%02d", side == 1 ? srcs[k+1] : "B-SOSE", fr[3]...),
+                       aspect = AxisAspect(aspect), xticklabelsvisible = r == nrow, yticklabelsvisible = c == 1)
+            hs[] = heatmap!(axs, λ, φ, log10.(clamp.(fr[side], mlo, mhi)); colormap = :thermal,
+                            colorrange = (log10(mlo), log10(mhi)), nan_color = :gray85)
+        end
+        Colorbar(sheet[1:nrow, 5], hs[]; label = "log10 EKE (cm²/s²)")
+        outs = joinpath(OUTDIR, "$(srcs[k+1])_eke_monthly_frames.png"); save(outs, sheet); @info "wrote $outs"
     end
 end
 

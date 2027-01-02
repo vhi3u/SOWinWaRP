@@ -12,9 +12,10 @@
 # Land: the run's inactive cells; B-SOSE's cells whose floor (grid.nc Depth) is above the level's top.
 # One level per record is read: login-node safe.
 #
-# WRITES OUTDIR/<RUN>_vs_bsose_<field>_<depth>m.mp4 for field in FIELDS (T, S, u, v, KE), each frame the run (left)
+# WRITES OUTDIR/<RUN>_vs_bsose_<field>_<depth>m.gif for field in FIELDS (T, S, u, v, KE), each frame the run (left)
 # and B-SOSE (right) on one colour scale, fixed over the movie (the 1st-99th percentile of both over all frames;
-# u, v symmetric; KE on a log10 scale).
+# u, v symmetric; KE on a log10 scale), and <...>_frames.png: every frame on one sheet, run and B-SOSE side by side
+# month by month, to read the evolution at a glance.
 # ENV: DEPTH (m, 0 = the top level), FIELDS ("T,S,u,v,KE"), FPS (2), DIR (.), OUTDIR (plots/<RUN>), BSOSE_DIR.
 # ==============================================================================================
 
@@ -133,9 +134,23 @@ for f in FIELDS
         hm[] = heatmap!(ax, M.lon, M.lat, A; colormap = cmap[f], colorrange = lims, nan_color = :grey75)
     end
     Colorbar(fig[1, 3], hm[]; label = label[f])
-    out = joinpath(OUTDIR, "$(RUN)_vs_bsose_$(f)_$(round(Int, DEPTH))m.mp4")
+    out = joinpath(OUTDIR, "$(RUN)_vs_bsose_$(f)_$(round(Int, DEPTH))m.gif")
     record(fig, out, eachindex(frames); framerate = FPS) do s
         iframe[] = s
     end
     @info "wrote $out"
+
+    # every frame on one sheet: two months to a row, run then B-SOSE
+    nrow = cld(length(frames), 2)
+    sheet = Figure(size = (1800, 230 * nrow + 90), fontsize = 11)
+    Label(sheet[0, 1:4], "$(label[f]), $(dlabel): $(RUN) (left of each pair) and B-SOSE i156 monthly (right)"; font = :bold, fontsize = 14)
+    hs = Ref{Any}(nothing)
+    for (s, fr) in enumerate(frames), side in 1:2
+        r, c = cld(s, 2), 2 * (isodd(s) ? 0 : 1) + side
+        ax = Axis(sheet[r, c]; title = string(side == 1 ? RUN : "B-SOSE", "  ", Dates.format(side == 1 ? M.centres[fr[3]] : B.centres[fr[4]], "yyyy-mm-dd")),
+                  aspect = AxisAspect(aspect), xticklabelsvisible = r == nrow, yticklabelsvisible = c == 1)
+        hs[] = heatmap!(ax, M.lon, M.lat, tr(f, fr[side][f]); colormap = cmap[f], colorrange = lims, nan_color = :grey75)
+    end
+    Colorbar(sheet[1:nrow, 5], hs[]; label = label[f])
+    outs = joinpath(OUTDIR, "$(RUN)_vs_bsose_$(f)_$(round(Int, DEPTH))m_frames.png"); save(outs, sheet); @info "wrote $outs"
 end
